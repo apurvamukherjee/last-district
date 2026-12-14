@@ -32,7 +32,16 @@ export type GameEvent =
   | { type: 'jump' }
   | { type: 'dodge' }
   | { type: 'blocked'; who: string; broke: boolean }
-  | { type: 'windup'; who: string; at: Vec3 };
+  | { type: 'windup'; who: string; at: Vec3 }
+  | { type: 'vehicle'; id: string; entered: boolean; kind: 'drive' | 'steal' | 'carjack' | 'locked' }
+  | { type: 'horn'; at: Vec3 }
+  | { type: 'crash'; at: Vec3; speed: number }
+  | { type: 'spikes'; at: Vec3 }
+  /** Someone saw a crime and is going to call it in. */
+  | { type: 'witness'; at: Vec3; kind: string }
+  | { type: 'wanted'; level: number; crime: string }
+  /** Down or up the metro stairs: the view cuts. */
+  | { type: 'travel'; to: string };
 
 export type Listener = (e: GameEvent) => void;
 

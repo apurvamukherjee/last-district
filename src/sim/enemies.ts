@@ -122,7 +122,7 @@ function canSeePlayer(game: Game, e: Enemy): boolean {
   if (!heard && Math.abs(angleDelta(e.yaw, yawTo(e.pos, p.pos))) > halfCone) return false;
   const dir = norm(sub(target, eye));
   const hit = game.physics.castRay(eye, dir, d + 0.5, { ignore: e.id });
-  return !!hit && hit.owner === PLAYER_ID;
+  return !!hit && (hit.owner === PLAYER_ID || (!!p.vehicle && hit.owner === p.vehicle));
 }
 
 function move(game: Game, e: Enemy, dx: number, dz: number, speed: number, dt: number): void {

@@ -2,7 +2,7 @@ import type { ClockSnapshot } from './clock';
 import type { Vec3 } from '../core/math';
 
 /** What E acts on: a mission or job step, a job offer, a bed, a loot spot or a shop counter. */
-export type InteractKind = 'mission' | 'job' | 'giver' | 'sleep' | 'loot' | 'store';
+export type InteractKind = 'mission' | 'job' | 'giver' | 'sleep' | 'loot' | 'store' | 'travel';
 
 /** What the player wants to do this step, read from keyboard, mouse or gamepad. */
 export interface Actions {
@@ -27,6 +27,12 @@ export interface Actions {
   healPressed: boolean;
   /** Eat, drink or bandage, whichever is needed most. */
   usePressed: boolean;
+  /** Get in or out of a car. */
+  vehiclePressed: boolean;
+  /** Driving: -1 brake or reverse .. 1 accelerate. */
+  throttle: number;
+  handbrake: boolean;
+  horn: boolean;
 }
 
 export const NO_ACTIONS: Actions = {
@@ -48,6 +54,10 @@ export const NO_ACTIONS: Actions = {
   swapPressed: false,
   healPressed: false,
   usePressed: false,
+  vehiclePressed: false,
+  throttle: 0,
+  handbrake: false,
+  horn: false,
 };
 
 export interface PlayerState {
@@ -108,6 +118,8 @@ export interface PlayerState {
   /** Recoil the camera should apply this frame (degrees), consumed by input. */
   recoilPitch: number;
   recoilYaw: number;
+  /** The car being driven, if any. */
+  vehicle: string | null;
 }
 
 export type EnemyMode = 'idle' | 'combat' | 'dead';
@@ -166,8 +178,19 @@ export interface Stats {
   kills: number;
 }
 
+/** A car left in the safe-house garage. */
+export interface SavedVehicle {
+  id: string;
+  model: string;
+  livery: string;
+  color: string;
+  pos: Vec3;
+  yaw: number;
+  health: number;
+}
+
 export interface Snapshot {
-  version: 2;
+  version: 3;
   savedAt: number;
   /** The chapter, and which of its main missions is being played. */
   campaignId: string;
@@ -206,6 +229,8 @@ export interface Snapshot {
   };
   /** `alerted` false for someone still on patrol; missing in older saves, which kept only fights. */
   enemies: { id: string; pos: Vec3; health: number; alerted?: boolean }[];
+  /** Cars kept in the safe-house garage; missing before cars, when the garage held its own. */
+  vehicles?: SavedVehicle[];
 }
 
 export type GameStatus = 'playing' | 'dead' | 'complete';

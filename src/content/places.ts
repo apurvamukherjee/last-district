@@ -25,7 +25,6 @@ export const PLACES: Record<string, Place> = {
       },
     ],
     props: [
-      { id: 'garage-car', kind: 'sedan', pos: p(-2, 0, 15), rotY: Math.PI / 2 + 0.1, color: '#4a3b2a', cover: true },
       { id: 'garage-bench', kind: 'counter', pos: p(-11, 0, 21.6), cover: true },
       { id: 'garage-shelf', kind: 'shelf', pos: p(3.4, 0, 18), rotY: Math.PI / 2 },
       { id: 'garage-lamp', kind: 'worklamp', pos: p(-13, 0, 14), rotY: Math.PI / 2 },
@@ -39,6 +38,8 @@ export const PLACES: Record<string, Place> = {
     ],
     nav: [p(-8, 0, 10.5), p(-8, 0, 15), p(-8, 0, 19.5)],
     zones: [{ id: 'garage', x0: -14, x1: 4, z0: 8, z1: 24 }],
+    // Ostrowski's old wagon, nosed toward the roller door. The garage is where cars are kept safe.
+    cars: [{ id: 'ostrowski-wagon', model: 'wagon', pos: p(-1.5, 0, 16.5), yaw: Math.PI + 0.62, color: '#4a3b2a', owned: true }],
   },
 
   // Harrow Street: the Kessler Arms, where Tomas rents a ground-floor flat.

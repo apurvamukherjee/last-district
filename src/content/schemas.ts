@@ -174,6 +174,18 @@ export const StoreSchema = z.object({
 export type StoreDef = z.infer<typeof StoreSchema>;
 
 const Rect = z.object({ x0: z.number(), x1: z.number(), z0: z.number(), z1: z.number() });
+
+/** A drivable car placed in a level. `yaw` follows the simulation: facing (sin yaw, cos yaw). */
+export const CarSchema = z.object({
+  id: z.string(),
+  model: z.enum(['sedan', 'wagon', 'pickup', 'coupe']),
+  pos: vec3,
+  yaw: z.number(),
+  color: z.string(),
+  /** The player's own: getting in is no crime and it starts in the garage. */
+  owned: z.boolean().default(false),
+});
+export type CarDef = z.infer<typeof CarSchema>;
 export type RectDef = z.infer<typeof Rect>;
 
 export const LightSchema = z.object({
@@ -238,6 +250,8 @@ export const LevelSchema = z.object({
   /** Hand-placed searchable spots; dumpsters, crates and some cars get one automatically. */
   loot: z.array(LootSpotSchema).default([]),
   stores: z.array(StoreSchema).default([]),
+  /** Cars that can be driven: parked at the kerb, or the player's own in a garage. */
+  cars: z.array(CarSchema).default([]),
 });
 export type LevelDef = z.infer<typeof LevelSchema>;
 export type LevelInput = z.input<typeof LevelSchema>;

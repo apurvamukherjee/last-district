@@ -2,6 +2,8 @@ import type { Snapshot } from '../sim/types';
 
 /** A save from the one-mission build (First Night), before the chapter had several missions. */
 type SnapshotV1 = Omit<Snapshot, 'version' | 'campaignId' | 'mainIndex' | 'sides' | 'sidesDone'> & { version: 1 };
+/** A save from before cars: the same shape, with no garage. */
+type SnapshotV2 = Omit<Snapshot, 'version' | 'vehicles'> & { version: 2 };
 
 /**
  * Where each First Night step carries on in Chapter 1: the mission, its step, and the flags the
@@ -17,16 +19,18 @@ const FIRST_NIGHT_TO_CHAPTER_1: { mainIndex: number; missionId: string; stepInde
 
 /** Reads a stored save of any version into the current shape, or null if it can't be carried over. */
 export function migrateSnapshot(raw: unknown): Snapshot | null {
-  const s = raw as Snapshot | SnapshotV1 | null | undefined;
+  const s = raw as Snapshot | SnapshotV2 | SnapshotV1 | null | undefined;
   if (!s || typeof s !== 'object') return null;
-  if (s.version === 2) return s;
+  if (s.version === 3) return s;
+  // The garage starts with Ostrowski's car in it, as a new game does.
+  if (s.version === 2) return { ...s, version: 3 };
   if (s.version !== 1 || s.missionId !== 'first-night') return null;
   const to = FIRST_NIGHT_TO_CHAPTER_1[s.stepIndex];
   if (!to) return null;
   const pending = to.keepPending ? s.pendingOnStart : true;
   return {
     ...s,
-    version: 2,
+    version: 3,
     campaignId: 'chapter-1',
     mainIndex: to.mainIndex,
     missionId: to.missionId,

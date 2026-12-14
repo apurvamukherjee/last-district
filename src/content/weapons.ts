@@ -130,6 +130,7 @@ const raw = [
     ammoType: null,
   },
   { ...melee, id: 'pipe_npc', name: 'Length of pipe', hold: 'club', damage: 18, rate: 0.8, range: 1.9, staminaCost: 0 },
+  { ...melee, id: 'nightstick_npc', name: 'Nightstick', hold: 'club', damage: 15, rate: 0.9, range: 1.8, staminaCost: 0 },
 ] as const;
 
 export const WEAPONS: Record<string, WeaponDef> = Object.fromEntries(

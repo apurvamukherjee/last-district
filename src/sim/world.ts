@@ -1,6 +1,6 @@
 import { buildDistrict, type District, type Segment } from '../content/district';
 import { angleOf, IDENTITY, rectToWorld, toWorld, type Placement } from '../content/placement';
-import type { LevelDef, LootSpotDef, PropDef, RectDef } from '../content/schemas';
+import type { CarDef, LevelDef, LootSpotDef, PropDef, RectDef } from '../content/schemas';
 import type { Vec3 } from '../core/math';
 import { levelBoxes, sidewalkRects, SIDEWALK_HEIGHT, type WorldBox } from './levelPhysics';
 
@@ -41,6 +41,7 @@ export function placeLevel(level: LevelDef, at: Placement): LevelDef {
     lights: level.lights.map((l) => ({ ...l, pos: pt(l.pos), area: l.area ? rectToWorld(at, l.area) : undefined })),
     loot: level.loot.map((l) => ({ ...l, pos: pt(l.pos) })),
     stores: level.stores.map((s) => ({ ...s, pos: pt(s.pos) })),
+    cars: level.cars.map((c) => ({ ...c, pos: pt(c.pos), yaw: c.yaw + turn })),
   };
 }
 
@@ -73,7 +74,13 @@ export function flatten(segments: Segment[], groundRect: RectDef): GameWorld {
     lights: placed.flatMap((l) => l.lights),
     loot: placed.flatMap((l) => [...l.loot, ...propLoot(l.props)]),
     stores: placed.flatMap((l) => l.stores),
+    cars: placed.flatMap((l) => l.cars),
   };
+  // Some of the cars parked along the kerbs can be taken; they become cars instead of props.
+  const drivable = new Set(level.props.filter(isDrivableProp).map((p) => p.id));
+  level.cars.push(...level.props.filter((p) => drivable.has(p.id)).map(propToCar));
+  level.props = level.props.filter((p) => !drivable.has(p.id));
+  level.loot = level.loot.filter((l) => !drivable.has(l.id.replace(/^loot:/, '')));
   const boxes: WorldBox[] = [
     {
       center: { x: (groundRect.x0 + groundRect.x1) / 2, y: -0.5, z: (groundRect.z0 + groundRect.z1) / 2 },
@@ -87,6 +94,19 @@ export function flatten(segments: Segment[], groundRect: RectDef): GameWorld {
     for (const r of sidewalkRects(s.level)) walks.push(rectToWorld(s.at, r));
   }
   return { level, boxes, ground: new GroundMap(walks), segments };
+}
+
+/** About one parked saloon in three, never a wreck or a story prop. */
+function isDrivableProp(p: PropDef): boolean {
+  return p.kind === 'sedan' && /-car\d+$/.test(p.id) && hash01(`drive:${p.id}`) < 0.32;
+}
+
+const PARKED_MODELS: CarDef['model'][] = ['sedan', 'sedan', 'wagon', 'sedan', 'pickup', 'coupe'];
+
+/** A prop's nose points along its local +X; a car's yaw faces (sin yaw, cos yaw). */
+function propToCar(p: PropDef): CarDef {
+  const model = PARKED_MODELS[Math.floor(hash01(`model:${p.id}`) * PARKED_MODELS.length)]!;
+  return { id: p.id, model, pos: { ...p.pos }, yaw: p.rotY + Math.PI / 2, color: p.color ?? '#5b6470', owned: false };
 }
 
 const PROP_LOOT: Partial<Record<PropDef['kind'], { table: string; label: string; radius: number; share: number }>> = {
@@ -132,7 +152,7 @@ export function flattenDistrict(d: District): GameWorld {
 /** One street on its own at the origin, for tests and tools. */
 export function worldFromLevel(level: LevelDef): GameWorld {
   const h = level.span / 2 + 40;
-  return flatten([{ id: level.id, name: level.name, level, at: IDENTITY }], { x0: -h, x1: h, z0: -80, z1: 80 });
+  return flatten([{ id: level.id, name: level.name, district: 'kettle', level, at: IDENTITY }], { x0: -h, x1: h, z0: -80, z1: 80 });
 }
 
 /**

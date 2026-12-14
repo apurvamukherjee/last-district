@@ -5,10 +5,17 @@ import { getDistrictWorld } from '../src/sim/world';
 import { newGame } from './helpers';
 
 describe('district', () => {
-  it('has the three streets, four avenues and their junctions', () => {
+  it('has five streets, four avenues and their junctions', () => {
     const d = buildDistrict();
-    expect(d.segments.filter((s) => s.level.kind === 'junction')).toHaveLength(12);
-    for (const id of ['kettle-row', 'tanner-c', 'harrow-c', 'gaslight-s', 'quay-n', 'mercer-n']) expect(segmentById(id)).toBeDefined();
+    expect(d.segments.filter((s) => s.level.kind === 'junction')).toHaveLength(20);
+    for (const id of ['kettle-row', 'tanner-c', 'harrow-c', 'gaslight-s', 'quay-n', 'mercer-n', 'linden-c', 'ashby-c']) expect(segmentById(id)).toBeDefined();
+  });
+
+  it('puts Linden and Ashby streets in Halvorsen Heights, with the power on', () => {
+    const d = buildDistrict();
+    const homes = d.segments.filter((s) => s.district === 'halvorsen');
+    expect(homes.length).toBeGreaterThan(8);
+    expect(d.segments.filter((s) => s.district === 'kettle').length).toBeGreaterThan(20);
   });
 
   it('never overlaps two buildings', () => {

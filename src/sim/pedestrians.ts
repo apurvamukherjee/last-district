@@ -17,7 +17,7 @@ export interface Pedestrian {
   /** Offset across the sidewalk, so two people on one stretch don't overlap. */
   lane: number;
   pace: number;
-  state: 'walk' | 'pause' | 'flee';
+  state: 'walk' | 'pause' | 'flee' | 'down';
   timer: number;
 }
 
@@ -73,12 +73,62 @@ export class Crowd {
   /** Gunfire: everyone within earshot runs away from it. */
   scare(at: Vec3, radius: number): void {
     for (const p of this.peds) {
-      if (distXZ(p.pos, at) > radius) continue;
+      if (p.state === 'down' || distXZ(p.pos, at) > radius) continue;
       const along = alongX(p.walk) ? p.pos.x - at.x : p.pos.z - at.z;
       p.dir = along >= 0 ? 1 : -1;
       p.state = 'flee';
       p.timer = 6 + this.rand() * 3;
     }
+  }
+
+  /**
+   * Someone who wasn't on a sidewalk a moment ago, like a driver pulled out of their car. They
+   * take the nearest stretch of pavement and, if `flee`, run.
+   */
+  addBystander(at: Vec3, flee: boolean): Pedestrian | null {
+    let best: RectDef | null = null;
+    let bestD = 30;
+    for (const r of this.walks) {
+      const cx = Math.max(r.x0 + 0.6, Math.min(r.x1 - 0.6, at.x));
+      const cz = Math.max(r.z0 + 0.6, Math.min(r.z1 - 0.6, at.z));
+      const d = Math.hypot(cx - at.x, cz - at.z);
+      if (d < bestD) {
+        bestD = d;
+        best = r;
+      }
+    }
+    if (!best) return null;
+    const ax = alongX(best);
+    const mid = ax ? (best.z0 + best.z1) / 2 : (best.x0 + best.x1) / 2;
+    const dir: 1 | -1 = this.rand() < 0.5 ? 1 : -1;
+    const pos = copy(at);
+    const ped: Pedestrian = {
+      id: `ped-${this.next++}`,
+      outfit: PED_OUTFITS[Math.floor(this.rand() * PED_OUTFITS.length)]!,
+      pos,
+      prevPos: copy(pos),
+      yaw: 0,
+      prevYaw: 0,
+      speed: 0,
+      walk: best,
+      dir,
+      lane: Math.max(-1, Math.min(1, (ax ? at.z : at.x) - mid)),
+      pace: 1.3,
+      state: flee ? 'flee' : 'walk',
+      timer: 9,
+    };
+    this.peds.push(ped);
+    return ped;
+  }
+
+  /** Hit by a car: down on the ground for a while, then gone when nobody is looking. */
+  knockDown(p: Pedestrian, fromYaw: number): void {
+    p.state = 'down';
+    p.timer = 40;
+    p.speed = 0;
+    p.yaw = fromYaw + Math.PI;
+    p.pos.x += Math.sin(fromYaw) * 1.4;
+    p.pos.z += Math.cos(fromYaw) * 1.4;
   }
 
   private spawn(player: Vec3): void {
@@ -119,6 +169,10 @@ export class Crowd {
   private step(p: Pedestrian, dt: number, player: Vec3): void {
     const ax = alongX(p.walk);
     p.timer -= dt;
+    if (p.state === 'down') {
+      p.speed = 0;
+      return;
+    }
     if (p.state === 'pause') {
       p.speed = 0;
       if (p.timer <= 0) {
