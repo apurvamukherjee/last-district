@@ -32,7 +32,8 @@ export class MeshBatcher {
   private sets = new Map<string, THREE.BufferGeometry[]>();
 
   add(key: string, geo: THREE.BufferGeometry, matrix?: THREE.Matrix4): void {
-    let g = geo.index ? geo.toNonIndexed() : geo;
+    // Always a copy: callers share cached geometry between props, and the matrix is applied in place.
+    let g = geo.index ? geo.toNonIndexed() : geo.clone();
     if (matrix) g = g.applyMatrix4(matrix);
     // mergeGeometries needs matching attribute sets.
     for (const name of Object.keys(g.attributes)) if (!['position', 'normal', 'uv'].includes(name)) g.deleteAttribute(name);
