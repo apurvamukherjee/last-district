@@ -2,7 +2,7 @@ import type { Vec3 } from './math';
 
 /** Everything the simulation tells the presentation layer (view, audio, UI) about. */
 export type GameEvent =
-  | { type: 'shot'; shooter: string; from: Vec3; to: Vec3; hit: boolean; weapon: string }
+  | { type: 'shot'; shooter: string; from: Vec3; to: Vec3; hit: boolean; weapon: string; pellet?: boolean }
   | { type: 'impact'; at: Vec3; normal: Vec3; surface: 'world' | 'flesh' }
   | { type: 'swing'; who: string }
   | { type: 'damage'; target: string; amount: number; from: Vec3; headshot: boolean }
@@ -24,7 +24,10 @@ export type GameEvent =
   | { type: 'playerDied' }
   | { type: 'alert'; who: string }
   | { type: 'footstep'; who: string; at: Vec3; loud: boolean }
-  | { type: 'jump' };
+  | { type: 'jump' }
+  | { type: 'dodge' }
+  | { type: 'blocked'; who: string; broke: boolean }
+  | { type: 'windup'; who: string; at: Vec3 };
 
 export type Listener = (e: GameEvent) => void;
 

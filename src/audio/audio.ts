@@ -5,6 +5,9 @@ import type { Vec3 } from '../core/math';
  * All sound is synthesised with Web Audio at run time: no recorded assets.
  * Positional sounds pan and fade by distance from the listener.
  */
+/** Guns with a deeper, longer report. */
+const HEAVY = new Set(['revolver_npc', 'revolver38', 'shotgun', 'shotgun_npc']);
+
 export class Audio {
   private ctx: AudioContext | null = null;
   private master!: GainNode;
@@ -151,8 +154,30 @@ export class Audio {
     if (!this.ctx) return;
     switch (e.type) {
       case 'shot':
-        this.gunshot(e.shooter === playerId ? null : e.from, e.weapon === 'revolver_npc');
+        // A shotgun's extra pellets share the one report.
+        if (!e.pellet) this.gunshot(e.shooter === playerId ? null : e.from, HEAVY.has(e.weapon));
         break;
+      case 'windup': {
+        const d = this.out(e.at, 20);
+        if (d) {
+          this.burst(d, { dur: 0.14, freq: 300, type: 'lowpass', gain: 0.2 });
+          setTimeout(() => d && this.burst(d, { dur: 0.22, freq: 500, sweep: 2200, type: 'bandpass', q: 3, gain: 0.3, attack: 0.08 }), 380);
+        }
+        break;
+      }
+      case 'blocked': {
+        const d = this.out(null, 1);
+        if (d) {
+          this.burst(d, { dur: 0.12, freq: e.broke ? 500 : 2400, type: 'bandpass', q: 5, gain: 0.5 });
+          if (!e.broke) this.tone(d, 1900, 1700, 0.25, 0.08, 'square');
+        }
+        break;
+      }
+      case 'dodge': {
+        const d = this.out(null, 1);
+        if (d) this.burst(d, { dur: 0.18, freq: 400, sweep: 1200, type: 'bandpass', q: 1.2, gain: 0.16, attack: 0.03 });
+        break;
+      }
       case 'impact': {
         const d = this.out(e.at, 40);
         if (d) this.burst(d, { dur: e.surface === 'flesh' ? 0.12 : 0.06, freq: e.surface === 'flesh' ? 400 : 2600, type: 'bandpass', q: 2, gain: 0.35 });

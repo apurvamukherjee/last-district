@@ -17,6 +17,9 @@ export interface Actions {
   interactPressed: boolean;
   slot1Pressed: boolean;
   slot2Pressed: boolean;
+  slot3Pressed: boolean;
+  /** Quick sidestep that slips a melee swing. */
+  dodgePressed: boolean;
   swapPressed: boolean;
   healPressed: boolean;
   /** Eat, drink or bandage, whichever is needed most. */
@@ -37,6 +40,8 @@ export const NO_ACTIONS: Actions = {
   interactPressed: false,
   slot1Pressed: false,
   slot2Pressed: false,
+  slot3Pressed: false,
+  dodgePressed: false,
   swapPressed: false,
   healPressed: false,
   usePressed: false,
@@ -86,6 +91,12 @@ export interface PlayerState {
   sinceAttack: number;
   swingTimer: number;
   swingHitDone: boolean;
+  /** Holding a melee weapon up to take a hit (aim button with a melee weapon). */
+  blocking: boolean;
+  /** Seconds left in a dodge, and its direction. */
+  dodgeTimer: number;
+  dodgeX: number;
+  dodgeZ: number;
   interactTarget: string | null;
   /** What the target is: a mission step, a spot to search, or a shop counter. */
   interactKind: 'mission' | 'loot' | 'store' | null;
@@ -132,8 +143,16 @@ export interface Enemy {
   retreated: boolean;
   hitTimer: number;
   diedAt: number;
-  /** Set for one step when firing, for muzzle flash. */
+  /** Set for one step when firing, for muzzle flash; for melee, when the swing lands. */
   firedAt: number;
+  /** Melee: seconds left winding up a swing, the player's cue to block or dodge. */
+  windup: number;
+  /** Knocked off balance by a blocked swing or a hard hit. */
+  stagger: number;
+  patrol: Vec3[];
+  patrolIndex: number;
+  /** Seconds to stand at a patrol point. */
+  patrolWait: number;
 }
 
 export interface Stats {

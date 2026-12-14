@@ -31,8 +31,6 @@ export interface UiActions {
   closeBag(): void;
 }
 
-const WEAPON_NAMES: Record<string, string> = { pistol9: '9MM PISTOL', bat: 'BAT' };
-
 export function App({ actions }: { actions: UiActions }) {
   const s = screen.value;
   return (
@@ -170,7 +168,9 @@ function Controls() {
     ['Fire / swing', 'Left mouse', 'Right trigger'],
     ['Reload', 'R', 'Right bumper'],
     ['Use (hold for switches)', 'E', 'X'],
-    ['Pistol / bat', '1 / 2, or Q to swap', 'Y'],
+    ['Handguns / shotgun / melee', '1 / 2 / 3, or Q to cycle', 'Y'],
+    ['Block (melee)', 'Right mouse', 'Left trigger'],
+    ['Dodge', 'V or Alt', 'Right stick click'],
     ['Use a medkit', 'H', 'Left bumper'],
     ['Eat, drink or bandage', 'G', 'D-pad down'],
     ['Bag', 'Tab', 'View'],
@@ -270,8 +270,9 @@ function Hud() {
       </div>
       {h.weapon && (
         <div class="weapon">
-          <div class="wname">{WEAPON_NAMES[h.weapon] ?? h.weapon}</div>
-          {h.weapon === 'pistol9' && (
+          <div class="wname">{h.weaponName}</div>
+          {!h.gun && h.blocking && <div class="ammo small">GUARD UP</div>}
+          {h.gun && (
             <div class="ammo">
               {h.reloading ? <span class="blink">RELOADING</span> : <><b>{h.mag}</b> / {h.reserve}</>}
             </div>
@@ -285,7 +286,7 @@ function Hud() {
         <div class="kicker">OBJECTIVE</div>
         <div>{h.objective}</div>
       </div>
-      {h.weapon !== null && <Crosshair spread={h.spread} aiming={h.aiming} melee={h.weapon === 'bat'} />}
+      {h.weapon !== null && <Crosshair spread={h.spread} aiming={h.aiming} melee={!h.gun} />}
       <HitMarker />
       {marker && (
         <div class={`marker ${marker.onScreen ? '' : 'edge'}`} style={{ left: `${marker.x}px`, top: `${marker.y}px` }}>

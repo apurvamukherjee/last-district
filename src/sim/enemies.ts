@@ -14,13 +14,16 @@ const RUN = 4.1;
 const FLANK_RUN = 4.5;
 const SIGHT = 34;
 const RETREAT_HEALTH = 35;
+const WALK = 1.4;
+/** Seconds a melee attacker telegraphs a swing before it lands. */
+export const WINDUP = 0.5;
 
 type Spawn = z.infer<typeof SpawnSchema>;
 
 export function createEnemy(game: Game, s: Spawn): Enemy {
   game.physics.addCharacter(s.id, s.pos, RADIUS, HALF_HEIGHT);
-  const w = weapon('revolver_npc');
-  const facing = yawTo(s.pos, { x: -40, y: 0, z: 14 });
+  const w = weapon(s.weapon);
+  const facing = s.patrol.length ? yawTo(s.pos, s.patrol[0]!) : yawTo(s.pos, { x: -40, y: 0, z: 14 });
   return {
     id: s.id,
     group: s.group,
@@ -55,6 +58,11 @@ export function createEnemy(game: Game, s: Spawn): Enemy {
     hitTimer: 0,
     diedAt: 0,
     firedAt: -99,
+    windup: 0,
+    stagger: 0,
+    patrol: s.patrol.map(copy),
+    patrolIndex: 0,
+    patrolWait: 0,
   };
 }
 
@@ -109,7 +117,9 @@ function canSeePlayer(game: Game, e: Enemy): boolean {
   if (e.state === 'combat') range *= 1.5;
   if (d > range) return false;
   const halfCone = e.state === 'combat' ? 1.9 : 1.15;
-  if (d > 3.5 && Math.abs(angleDelta(e.yaw, yawTo(e.pos, p.pos))) > halfCone) return false;
+  // Close by they notice someone behind them too, unless that someone is still or creeping.
+  const heard = d < 3.5 && (e.state === 'combat' || (!p.crouching && p.speed > 2.5));
+  if (!heard && Math.abs(angleDelta(e.yaw, yawTo(e.pos, p.pos))) > halfCone) return false;
   const dir = norm(sub(target, eye));
   const hit = game.physics.castRay(eye, dir, d + 0.5, { ignore: e.id });
   return !!hit && hit.owner === PLAYER_ID;
@@ -140,10 +150,106 @@ export function updateEnemy(game: Game, e: Enemy, dt: number): void {
   }
 
   if (e.state === 'idle') {
+    patrol(game, e, dt);
+    return;
+  }
+  e.stagger = Math.max(0, e.stagger - dt);
+  if (weapon(e.weapon).kind === 'melee') meleeCombat(game, e, dt);
+  else combat(game, e, dt);
+}
+
+/** Walks between patrol points until something alerts them. */
+function patrol(game: Game, e: Enemy, dt: number): void {
+  const target = e.patrol[e.patrolIndex];
+  if (!target) {
     move(game, e, 0, 0, 0, dt);
     return;
   }
-  combat(game, e, dt);
+  if (e.patrolWait > 0) {
+    e.patrolWait -= dt;
+    move(game, e, 0, 0, 0, dt);
+    return;
+  }
+  const d = distXZ(e.pos, target);
+  if (d < 0.6) {
+    e.patrolIndex = (e.patrolIndex + 1) % e.patrol.length;
+    e.patrolWait = 1.5 + game.rand() * 2;
+    move(game, e, 0, 0, 0, dt);
+    return;
+  }
+  const dir = norm({ x: target.x - e.pos.x, y: 0, z: target.z - e.pos.z });
+  move(game, e, dir.x, dir.z, WALK, dt);
+  e.yaw += angleDelta(e.yaw, Math.atan2(dir.x, dir.z)) * Math.min(1, dt * 5);
+}
+
+/**
+ * Melee attackers close in and swing. Each swing is wound up for WINDUP seconds first, which is
+ * the player's window to block or dodge. A blocked swing leaves them off balance.
+ */
+function meleeCombat(game: Game, e: Enemy, dt: number): void {
+  const p = game.player;
+  const w = weapon(e.weapon);
+  e.reactTimer -= dt;
+  e.thinkTimer -= dt;
+  e.crouching = false;
+  e.peeking = false;
+  const d = distXZ(e.pos, p.pos);
+  const face = yawTo(e.pos, p.pos);
+  if (e.stagger > 0) {
+    e.windup = 0;
+    move(game, e, 0, 0, 0, dt);
+    return;
+  }
+  if (e.windup > 0) {
+    e.windup -= dt;
+    move(game, e, 0, 0, 0, dt);
+    e.yaw += angleDelta(e.yaw, face) * Math.min(1, dt * 5);
+    if (e.windup <= 0) {
+      e.firedAt = game.time;
+      e.fireCooldown = 1 / w.rate;
+      // The swing lands where they are facing, so stepping round them works too.
+      if (d < w.range + 0.4 && Math.abs(angleDelta(e.yaw, face)) < 0.8) game.meleeHitPlayer(e, w.damage);
+    }
+    return;
+  }
+  if (e.reactTimer > 0 || !p.alive) {
+    move(game, e, 0, 0, 0, dt);
+    if (e.lastKnown) e.yaw += angleDelta(e.yaw, yawTo(e.pos, e.lastKnown)) * Math.min(1, dt * 6);
+    return;
+  }
+  if (d < w.range && e.fireCooldown <= 0) {
+    e.windup = WINDUP;
+    e.path = [];
+    game.events.emit({ type: 'windup', who: e.id, at: copy(e.pos) });
+    return;
+  }
+  e.yaw += angleDelta(e.yaw, face) * Math.min(1, dt * 8);
+  if (d < w.range * 0.75) {
+    move(game, e, 0, 0, 0, dt);
+    return;
+  }
+  // Straight at the player when close and in sight; otherwise follow the street graph.
+  if (d < 6 && e.seesPlayer) {
+    e.path = [];
+    const dir = norm({ x: p.pos.x - e.pos.x, y: 0, z: p.pos.z - e.pos.z });
+    move(game, e, dir.x, dir.z, RUN, dt);
+    return;
+  }
+  const goal = e.seesPlayer ? p.pos : e.lastKnown;
+  if (goal && (e.thinkTimer <= 0 || !e.path.length)) {
+    e.thinkTimer = 0.6;
+    e.path = game.nav.route(e.pos, goal, game.physics);
+  }
+  const next = e.path[0];
+  if (next && distXZ(next, e.pos) < 0.45) e.path.shift();
+  const wp = e.path[0];
+  if (!wp) {
+    move(game, e, 0, 0, 0, dt);
+    return;
+  }
+  const dir = norm({ x: wp.x - e.pos.x, y: 0, z: wp.z - e.pos.z });
+  move(game, e, dir.x, dir.z, FLANK_RUN, dt);
+  e.yaw += angleDelta(e.yaw, Math.atan2(dir.x, dir.z)) * Math.min(1, dt * 9);
 }
 
 function combat(game: Game, e: Enemy, dt: number): void {
@@ -212,7 +318,7 @@ function combat(game: Game, e: Enemy, dt: number): void {
 }
 
 function tryFire(game: Game, e: Enemy, extraSpread: number): void {
-  if (e.reactTimer > 0 || e.fireCooldown > 0 || e.reloadTimer > 0) return;
+  if (e.reactTimer > 0 || e.fireCooldown > 0 || e.reloadTimer > 0 || e.stagger > 0) return;
   const w = weapon(e.weapon);
   if (e.mag <= 0) {
     e.reloadTimer = w.reloadTime;
@@ -227,13 +333,15 @@ function tryFire(game: Game, e: Enemy, extraSpread: number): void {
   const d = dist(muzzle, target);
   const dark = game.lightAt(p.pos) < 0.4 ? 1.4 : 0;
   const spreadDeg = (w.spreadAim + d * 0.05 + (p.speed > 3 ? 1.6 : 0) + dark + extraSpread) / game.difficulty;
-  const dir = jitterDir(norm(sub(target, muzzle)), (spreadDeg * Math.PI) / 180, game.rand);
+  const aim = norm(sub(target, muzzle));
   e.mag--;
   e.firedAt = game.time;
   e.burstLeft--;
   e.fireCooldown = e.burstLeft > 0 ? 1 / w.rate : 0.9 + game.rand() * 0.7;
   if (e.burstLeft <= 0) e.burstLeft = 2 + Math.floor(game.rand() * 2);
-  game.resolveShot(e.id, muzzle, dir, w.id);
+  for (let i = 0; i < w.pellets; i++) {
+    game.resolveShot(e.id, muzzle, jitterDir(aim, (spreadDeg * Math.PI) / 180, game.rand), w.id, i > 0);
+  }
 }
 
 type CoverMode = 'hold' | 'flank' | 'advance' | 'retreat';

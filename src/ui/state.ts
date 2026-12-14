@@ -36,6 +36,10 @@ export interface HudState {
   health: number;
   stamina: number;
   weapon: string | null;
+  weaponName: string;
+  /** False for melee weapons, which show no ammo and a dot for a crosshair. */
+  gun: boolean;
+  blocking: boolean;
   mag: number;
   reserve: number;
   reloading: boolean;

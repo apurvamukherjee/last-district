@@ -110,3 +110,4 @@ html, body { margin: 0; height: 100%; background: #07080b; overflow: hidden; }
 .mini:hover { border-color: var(--amber); color: var(--amber); }
 .mini:disabled { opacity: 0.35; cursor: default; }
 .bag-msg { min-height: 1.2em; font-size: 13px; }
+.ammo.small { font-size: 12px; letter-spacing: 0.2em; color: var(--amber); }

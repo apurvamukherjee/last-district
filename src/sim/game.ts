@@ -58,6 +58,9 @@ export const PLAYER_CROUCH_HALF_HEIGHT = 0.26;
 const GRAVITY = 22;
 const JUMP_SPEED = 6.4;
 const SPEED = { crouch: 1.9, aim: 2.3, jog: 4.3, sprint: 6.8 };
+const DODGE = { time: 0.36, speed: 8.4, cost: 18, safe: 0.28 };
+/** Stamina a blocked swing costs; at zero the guard breaks. */
+const BLOCK_COST = 16;
 const ACCEL = 18;
 const PICKUP_RADIUS = 1.4;
 /** Seconds to search a container. */
@@ -175,6 +178,10 @@ export class Game implements MissionHost {
       sinceAttack: 99,
       swingTimer: 0,
       swingHitDone: true,
+      blocking: false,
+      dodgeTimer: 0,
+      dodgeX: 0,
+      dodgeZ: 0,
       interactTarget: null,
       interactKind: null,
       holdProgress: 0,
@@ -222,7 +229,8 @@ export class Game implements MissionHost {
       this.physics.setCharacterHalfHeight(PLAYER_ID, p.crouching ? PLAYER_CROUCH_HALF_HEIGHT : PLAYER_HALF_HEIGHT);
     }
     const w = p.current ? weapon(p.current) : null;
-    p.aiming = a.aim && !!w && w.kind === 'gun' && p.reloadTimer <= 0;
+    p.aiming = a.aim && !!w && w.kind === 'gun' && (p.reloadTimer <= 0 || w.perRound);
+    p.blocking = a.aim && !!w && w.kind === 'melee' && p.swingTimer <= 0 && p.dodgeTimer <= 0 && p.stamina > 0;
 
     // Movement, relative to the camera.
     const fwd = { x: Math.sin(p.aimYaw), z: Math.cos(p.aimYaw) };
@@ -240,13 +248,37 @@ export class Game implements MissionHost {
       this.physics.setCharacterHalfHeight(PLAYER_ID, PLAYER_HALF_HEIGHT);
     }
     p.sprinting = a.sprint && moving && a.moveZ > 0.3 && !p.aiming && !p.crouching && p.stamina > 0;
-    const top = p.crouching ? SPEED.crouch : p.aiming ? SPEED.aim : p.sprinting ? SPEED.sprint : SPEED.jog;
+    const top = p.crouching ? SPEED.crouch : p.aiming || p.blocking ? SPEED.aim : p.sprinting ? SPEED.sprint : SPEED.jog;
     const tx = mx * top;
     const tz = mz * top;
     const k = Math.min(1, ACCEL * dt / Math.max(0.5, Math.hypot(tx - p.velX, tz - p.velZ)));
     p.velX += (tx - p.velX) * k;
     p.velZ += (tz - p.velZ) * k;
     tickStamina(p, dt, p.sprinting);
+
+    // Dodge: a quick step in the move direction, or back from the aim when standing still.
+    if (a.dodgePressed && p.dodgeTimer <= 0 && p.grounded && p.stamina >= DODGE.cost) {
+      spendStamina(p, DODGE.cost);
+      const dx = moving ? mx : -fwd.x;
+      const dz = moving ? mz : -fwd.z;
+      const l = Math.hypot(dx, dz) || 1;
+      p.dodgeX = dx / l;
+      p.dodgeZ = dz / l;
+      p.dodgeTimer = DODGE.time;
+      p.blocking = false;
+      if (p.crouching) {
+        p.crouching = false;
+        this.physics.setCharacterHalfHeight(PLAYER_ID, PLAYER_HALF_HEIGHT);
+      }
+      this.events.emit({ type: 'dodge' });
+    }
+    if (p.dodgeTimer > 0) {
+      p.dodgeTimer = Math.max(0, p.dodgeTimer - dt);
+      const v = DODGE.speed * (0.4 + 0.6 * (p.dodgeTimer / DODGE.time));
+      p.velX = p.dodgeX * v;
+      p.velZ = p.dodgeZ * v;
+      p.sprinting = false;
+    }
 
     if (a.jumpPressed && p.grounded && !p.crouching && p.stamina >= JUMP_COST) {
       spendStamina(p, JUMP_COST);
@@ -289,8 +321,9 @@ export class Game implements MissionHost {
     const p = this.player;
     p.fireCooldown = Math.max(0, p.fireCooldown - dt);
     if (p.weapons.length) {
-      if (a.slot1Pressed && p.weapons.includes('pistol9')) this.equip('pistol9');
-      if (a.slot2Pressed && p.weapons.includes('bat')) this.equip('bat');
+      if (a.slot1Pressed) this.equipSlot(1);
+      if (a.slot2Pressed) this.equipSlot(2);
+      if (a.slot3Pressed) this.equipSlot(3);
       if (a.swapPressed) {
         const i = p.current ? p.weapons.indexOf(p.current) : -1;
         this.equip(p.weapons[(i + 1) % p.weapons.length]!);
@@ -304,15 +337,23 @@ export class Game implements MissionHost {
     }
     p.bloom = Math.max(0, p.bloom - w.bloomRecovery * dt);
     if (p.reloadTimer > 0) {
-      p.reloadTimer -= dt;
-      if (p.reloadTimer <= 0) {
-        const ammo = w.ammoType!;
-        const need = w.magazine - (p.mag[w.id] ?? 0);
-        const got = Math.min(need, p.reserve[ammo] ?? 0);
-        p.mag[w.id] = (p.mag[w.id] ?? 0) + got;
-        p.reserve[ammo] = (p.reserve[ammo] ?? 0) - got;
+      // A revolver or shotgun loading round by round can stop to fire what it has.
+      if (w.perRound && a.firePressed && (p.mag[w.id] ?? 0) > 0) p.reloadTimer = 0;
+      else {
+        p.reloadTimer -= dt;
+        if (p.reloadTimer <= 0) {
+          const ammo = w.ammoType!;
+          const need = w.magazine - (p.mag[w.id] ?? 0);
+          const got = Math.min(w.perRound ? 1 : need, p.reserve[ammo] ?? 0);
+          p.mag[w.id] = (p.mag[w.id] ?? 0) + got;
+          p.reserve[ammo] = (p.reserve[ammo] ?? 0) - got;
+          if (w.perRound && got > 0 && need > 1 && (p.reserve[ammo] ?? 0) > 0) {
+            p.reloadTimer = w.reloadTime;
+            this.events.emit({ type: 'reload', who: PLAYER_ID, weapon: w.id });
+          }
+        }
+        return;
       }
-      return;
     }
     const mag = p.mag[w.id] ?? 0;
     const reserve = p.reserve[w.ammoType!] ?? 0;
@@ -354,13 +395,17 @@ export class Game implements MissionHost {
       ? aimHit.point
       : { x: pivot.x + aimDir.x * w.range, y: pivot.y + aimDir.y * w.range, z: pivot.z + aimDir.z * w.range };
     const muzzle = this.playerMuzzle();
-    const dir = jitterDir(norm(sub(aimPoint, muzzle)), (Math.max(0.1, spreadDeg) * Math.PI) / 180, this.rand);
+    const aim = norm(sub(aimPoint, muzzle));
     this.stats.shotsFired++;
-    const hit = this.resolveShot(PLAYER_ID, muzzle, dir, w.id);
+    let hit = false;
+    for (let i = 0; i < w.pellets; i++) {
+      const dir = jitterDir(aim, (Math.max(0.1, spreadDeg) * Math.PI) / 180, this.rand);
+      hit = this.resolveShot(PLAYER_ID, muzzle, dir, w.id, i > 0) || hit;
+    }
     if (hit) this.stats.shotsHit++;
     p.recoilPitch = w.recoilPitch * (0.8 + this.rand() * 0.4) * (p.crouching ? 0.75 : 1);
     p.recoilYaw = (this.rand() - 0.5) * 2 * w.recoilYaw;
-    this.alertByNoise(muzzle, 45);
+    this.alertByNoise(muzzle, w.pellets > 1 ? 60 : 45);
   }
 
   playerMuzzle(): Vec3 {
@@ -375,7 +420,7 @@ export class Game implements MissionHost {
   }
 
   /** Casts a bullet and applies damage. Returns whether it hit a character. */
-  resolveShot(shooter: string, from: Vec3, dir: Vec3, weaponId: string): boolean {
+  resolveShot(shooter: string, from: Vec3, dir: Vec3, weaponId: string, extraPellet = false): boolean {
     const w = weapon(weaponId);
     const hit = this.physics.castRay(from, dir, w.range, { ignore: shooter });
     const to = hit ? hit.point : { x: from.x + dir.x * w.range, y: from.y + dir.y * w.range, z: from.z + dir.z * w.range };
@@ -387,7 +432,8 @@ export class Game implements MissionHost {
     } else if (hit) {
       this.events.emit({ type: 'impact', at: hit.point, normal: hit.normal, surface: 'world' });
     }
-    this.events.emit({ type: 'shot', shooter, from, to, hit: hitChar, weapon: weaponId });
+    // One report per trigger pull; extra pellets only draw their tracer.
+    this.events.emit({ type: 'shot', shooter, from, to, hit: hitChar, weapon: weaponId, pellet: extraPellet });
     return hitChar;
   }
 
@@ -429,7 +475,7 @@ export class Game implements MissionHost {
       }
       return;
     }
-    if (!a.firePressed) return;
+    if (!a.firePressed || p.blocking || p.dodgeTimer > 0) return;
     const tired = p.stamina < w.staminaCost;
     spendStamina(p, w.staminaCost);
     p.swingTimer = (1 / w.rate) * (tired ? 1.8 : 1);
@@ -450,10 +496,38 @@ export class Game implements MissionHost {
       if (to.x * f.x + to.z * f.z < 0.5) continue;
       const unaware = e.state === 'idle';
       this.stats.shotsHit++;
-      damageEnemy(this, e, w.damage * (unaware ? 2.2 : 1), p.pos, false);
+      // A knife from behind on someone who hasn't noticed is a takedown.
+      const quiet = unaware && w.id === 'knife' ? 10 : unaware ? 2.2 : 1;
+      damageEnemy(this, e, w.damage * quiet, p.pos, false);
+      if (e.health > 0) e.stagger = Math.max(e.stagger, w.damage >= 40 ? 0.6 : 0.3);
       this.events.emit({ type: 'impact', at: { x: e.pos.x, y: e.pos.y + 1.3, z: e.pos.z }, normal: { x: -to.x, y: 0, z: -to.z }, surface: 'flesh' });
     }
-    this.alertByNoise(p.pos, 8);
+    this.alertByNoise(p.pos, w.id === 'knife' ? 3 : 8);
+  }
+
+  /**
+   * A melee swing from an enemy reaching the player: slipped by a dodge, mostly stopped by a
+   * block facing the attacker, otherwise a full hit.
+   */
+  meleeHitPlayer(e: Enemy, damage: number): void {
+    const p = this.player;
+    if (!p.alive) return;
+    if (p.dodgeTimer > DODGE.time - DODGE.safe) return;
+    const toEnemy = Math.atan2(e.pos.x - p.pos.x, e.pos.z - p.pos.z);
+    const facing = Math.abs(angleDelta(p.yaw, toEnemy)) < 1.2;
+    let amount = damage;
+    if (p.blocking && facing) {
+      const w = weapon(p.current!);
+      const broke = p.stamina < BLOCK_COST;
+      spendStamina(p, BLOCK_COST);
+      if (!broke) {
+        amount *= w.blockLeak;
+        e.stagger = 0.9;
+      }
+      this.events.emit({ type: 'blocked', who: e.id, broke });
+    }
+    const chest = { x: p.pos.x, y: p.pos.y + 1.2, z: p.pos.z };
+    this.damageCharacter(PLAYER_ID, amount / this.difficulty, e.pos, chest, e.id);
   }
 
   private updateHealing(dt: number, a: Actions): void {
@@ -607,6 +681,15 @@ export class Game implements MissionHost {
       else p.reserve['ammo9'] = (p.reserve['ammo9'] ?? 0) + pk.amount;
       this.events.emit({ type: 'pickup', item: pk.item, amount: pk.amount });
     }
+  }
+
+  /** Selects the next carried weapon in a slot (1 handguns, 2 long guns, 3 melee). */
+  equipSlot(slot: 1 | 2 | 3): void {
+    const p = this.player;
+    const inSlot = p.weapons.filter((id) => weapon(id).slot === slot);
+    if (!inSlot.length) return;
+    const i = p.current ? inSlot.indexOf(p.current) : -1;
+    this.equip(inSlot[(i + 1) % inSlot.length]!);
   }
 
   equip(id: string): void {

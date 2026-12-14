@@ -27,6 +27,16 @@ export const WeaponSchema = z.object({
   recoilYaw: z.number().nonnegative(),
   staminaCost: z.number().nonnegative(),
   ammoType: z.string().nullable(),
+  /** Number key that selects it: 1 handguns, 2 long guns, 3 melee. */
+  slot: z.union([z.literal(1), z.literal(2), z.literal(3)]).default(1),
+  /** Shot pellets per trigger pull; damage is per pellet. */
+  pellets: z.number().int().positive().default(1),
+  /** Loads one round per reloadTime instead of a whole magazine, and can be cut short to fire. */
+  perRound: z.boolean().default(false),
+  /** Melee: share of the hit that gets through a block. */
+  blockLeak: z.number().min(0).max(1).default(0.3),
+  /** How the character holds it. */
+  hold: z.enum(['pistol', 'long', 'blade', 'club']).default('pistol'),
 });
 export type WeaponDef = z.infer<typeof WeaponSchema>;
 
@@ -123,6 +133,10 @@ export const SpawnSchema = z.object({
   pos: vec3,
   role: z.enum(['anchor', 'flanker']),
   outfit: z.string(),
+  /** What they carry; a melee weapon makes them rush in instead of taking cover. */
+  weapon: z.string().default('revolver_npc'),
+  /** Points they walk between, slowly, until alerted. */
+  patrol: z.array(vec3).default([]),
 });
 
 /** Something the player can search: its contents come from a loot table and refill after two days. */

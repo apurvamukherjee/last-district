@@ -5,7 +5,10 @@ import { angleDelta, dirFromYawPitch, lerpV, type Vec3 } from '../core/math';
 import type { GameEvent } from '../core/events';
 import { Layer } from '../physics/PhysicsWorld';
 import { PLAYER_ID, shoulderPivot, type Game } from '../sim/game';
-import { CharacterMaterials, CharacterVisual, OUTFITS, type CharacterPose } from './character';
+import { CharacterMaterials, CharacterVisual, OUTFITS } from './character';
+import { WEAPONS } from '../content/weapons';
+import { WINDUP } from '../sim/enemies';
+import type { Enemy } from '../sim/types';
 import { Effects } from './effects';
 import { Rain } from './rain';
 import { WetReflections } from './reflections';
@@ -228,6 +231,7 @@ export class View {
         if (c) c.muzzle.getWorldPosition(from);
         else from.set(e.from.x, e.from.y, e.from.z);
         this.effects.tracer(from, e.to);
+        if (e.pellet) break;
         const dir = new THREE.Vector3(e.to.x - from.x, e.to.y - from.y, e.to.z - from.z).normalize();
         this.effects.flash(from, dir);
         if (e.shooter === PLAYER_ID) this.recoil = 1;
@@ -254,17 +258,21 @@ export class View {
     const pc = this.chars.get(PLAYER_ID)!;
     pc.root.position.set(pos.x, pos.y, pos.z);
     pc.root.rotation.y = p.prevYaw + angleDelta(p.prevYaw, p.yaw) * alpha;
-    const weapon = (p.current as CharacterPose['weapon']) ?? null;
+    const weapon = p.current;
+    const wdef = weapon ? WEAPONS[weapon] : undefined;
+    const melee = wdef?.kind === 'melee';
     this.recoil = Math.max(0, this.recoil - dt * 8);
     pc.update(
       {
         speed: p.speed,
         grounded: p.grounded,
         crouching: p.crouching,
-        aiming: weapon === 'pistol9' && (p.aiming || p.sinceAttack < 0.6),
+        aiming: !!wdef && !melee && (p.aiming || p.sinceAttack < 0.6),
         aimPitch: p.aimPitch,
         weapon,
-        swing: weapon === 'bat' && p.swingTimer > 0 ? Math.min(1, 1 - p.swingTimer / 0.714) : -1,
+        swing: melee && p.swingTimer > 0 ? Math.min(1, 1 - p.swingTimer * wdef.rate) : -1,
+        block: p.blocking,
+        dodge: p.dodgeTimer > 0 ? 1 - p.dodgeTimer / 0.36 : -1,
         sinceHit: this.time - this.playerHitAt,
         dead: !p.alive,
         sinceDeath: 0,
@@ -288,10 +296,10 @@ export class View {
           speed: e.speed,
           grounded: true,
           crouching: e.crouching,
-          aiming: e.state === 'combat' && !e.crouching && e.reloadTimer <= 0,
+          aiming: e.state === 'combat' && !e.crouching && e.reloadTimer <= 0 && WEAPONS[e.weapon]?.kind === 'gun',
           aimPitch: pitch,
-          weapon: 'revolver_npc',
-          swing: -1,
+          weapon: e.weapon,
+          swing: enemySwing(e, g.time),
           sinceHit: 0.3 - e.hitTimer,
           dead: e.state === 'dead',
           sinceDeath: g.time - e.diedAt,
@@ -407,4 +415,12 @@ export class View {
     const r = this.renderer.info.render;
     return { drawCalls: r.drawCalls, triangles: r.triangles };
   }
+}
+
+/** Melee swing progress for an enemy: the wind-up, then the blow for 0.35 s after it lands. */
+function enemySwing(e: Enemy, now: number): number {
+  if (WEAPONS[e.weapon]?.kind !== 'melee') return -1;
+  if (e.windup > 0) return 0.3 * (1 - e.windup / WINDUP);
+  const since = now - e.firedAt;
+  return since < 0.35 ? 0.3 + 0.7 * (since / 0.35) : -1;
 }
