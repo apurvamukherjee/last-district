@@ -1,0 +1,664 @@
+import { EventQueue } from '../core/events';
+import {
+  angleDelta,
+  clamp,
+  copy,
+  dirFromYawPitch,
+  dist,
+  distXZ,
+  jitterDir,
+  mulberry32,
+  norm,
+  sub,
+  type Vec3,
+} from '../core/math';
+import type { LevelDef, MissionAction, MissionDef } from '../content/schemas';
+import { weapon } from '../content/weapons';
+import type { PhysicsWorld } from '../physics/PhysicsWorld';
+import { buildCoverPoints, type CoverPoint } from './cover';
+import { createEnemy, damageEnemy, updateEnemy } from './enemies';
+import { buildLevelPhysics } from './levelPhysics';
+import { lightLevel } from './lighting';
+import { MissionRunner, type MissionHost } from './mission';
+import { NavGraph } from './nav';
+import {
+  JUMP_COST,
+  MAX_HEALTH,
+  MAX_STAMINA,
+  MEDKIT_HEAL,
+  MEDKIT_TIME,
+  applyDamage,
+  falloff,
+  hitZoneMultiplier,
+  spendStamina,
+  tickStamina,
+} from './survival';
+import type { Actions, Enemy, GameStatus, PlayerState, Snapshot, Stats } from './types';
+
+export const PLAYER_ID = 'player';
+export const PLAYER_RADIUS = 0.32;
+export const PLAYER_HALF_HEIGHT = 0.55;
+export const PLAYER_CROUCH_HALF_HEIGHT = 0.26;
+const GRAVITY = 22;
+const JUMP_SPEED = 6.4;
+const SPEED = { crouch: 1.9, aim: 2.3, jog: 4.3, sprint: 6.8 };
+const ACCEL = 18;
+const PICKUP_RADIUS = 1.4;
+
+export interface GameOptions {
+  seed?: number;
+  /** Scales enemy accuracy and damage; 1 is normal. */
+  difficulty?: number;
+  /** Called when a checkpoint snapshot is taken, so it can be written to storage. */
+  onCheckpoint?: (s: Snapshot) => void;
+}
+
+/** Point the third-person camera orbits and aims from: above and to the right of the player. */
+export function shoulderPivot(p: Pick<PlayerState, 'pos' | 'aimYaw' | 'crouching' | 'aiming'>, shoulder = 1): Vec3 {
+  const right = { x: -Math.cos(p.aimYaw), z: Math.sin(p.aimYaw) };
+  const side = (p.aiming ? 0.62 : 0.5) * shoulder;
+  return {
+    x: p.pos.x + right.x * side,
+    y: p.pos.y + (p.crouching ? 1.15 : 1.62),
+    z: p.pos.z + right.z * side,
+  };
+}
+
+/**
+ * The simulation. Owns all game state and advances at a fixed 60 Hz; rendering, audio and UI only read it.
+ */
+export class Game implements MissionHost {
+  readonly events = new EventQueue();
+  readonly mission: MissionRunner;
+  readonly nav: NavGraph;
+  readonly cover: CoverPoint[];
+  readonly rand: () => number;
+  readonly difficulty: number;
+  player: PlayerState;
+  enemies: Enemy[] = [];
+  flags = new Set<string>();
+  taken = new Set<string>();
+  stats: Stats = { shotsFired: 0, shotsHit: 0, headshots: 0, damageTaken: 0, kills: 0 };
+  status: GameStatus = 'playing';
+  time = 0;
+  objective = '';
+  lastCheckpoint: Snapshot | null = null;
+  private onCheckpoint?: (s: Snapshot) => void;
+
+  constructor(
+    readonly level: LevelDef,
+    missionDef: MissionDef,
+    readonly physics: PhysicsWorld,
+    opts: GameOptions = {},
+  ) {
+    this.rand = mulberry32(opts.seed ?? 1994);
+    this.difficulty = opts.difficulty ?? 1;
+    this.onCheckpoint = opts.onCheckpoint;
+    buildLevelPhysics(level, physics);
+    // Static colliders enter the query structures on the first step.
+    physics.step(1 / 60);
+    this.nav = NavGraph.build(level.nav, physics);
+    this.cover = buildCoverPoints(level, physics);
+    this.player = this.freshPlayer();
+    physics.addCharacter(PLAYER_ID, this.player.pos, PLAYER_RADIUS, PLAYER_HALF_HEIGHT);
+    this.mission = new MissionRunner(missionDef, this);
+  }
+
+  start(): void {
+    this.mission.start();
+    this.events.flush();
+  }
+
+  private freshPlayer(): PlayerState {
+    const s = this.level.playerStart;
+    return {
+      pos: copy(s),
+      prevPos: copy(s),
+      velX: 0,
+      velZ: 0,
+      velY: 0,
+      yaw: this.level.playerStartYaw,
+      prevYaw: this.level.playerStartYaw,
+      aimYaw: this.level.playerStartYaw,
+      aimPitch: -0.05,
+      grounded: true,
+      crouching: false,
+      sprinting: false,
+      aiming: false,
+      speed: 0,
+      health: MAX_HEALTH,
+      stamina: MAX_STAMINA,
+      staminaDelay: 0,
+      alive: true,
+      weapons: [],
+      current: null,
+      mag: {},
+      reserve: {},
+      medkits: 0,
+      healLeft: 0,
+      fireCooldown: 0,
+      reloadTimer: 0,
+      bloom: 0,
+      sinceAttack: 99,
+      swingTimer: 0,
+      swingHitDone: true,
+      interactTarget: null,
+      holdProgress: 0,
+      stepDistance: 0,
+      recoilPitch: 0,
+      recoilYaw: 0,
+    };
+  }
+
+  // ---- step -------------------------------------------------------------
+
+  step(dt: number, a: Actions): void {
+    const p = this.player;
+    p.prevPos = copy(p.pos);
+    p.prevYaw = p.yaw;
+    for (const e of this.enemies) {
+      e.prevPos = copy(e.pos);
+      e.prevYaw = e.yaw;
+    }
+    if (this.status === 'playing') this.updatePlayer(dt, a);
+    for (const e of this.enemies) updateEnemy(this, e, dt);
+    if (this.status === 'playing') this.mission.update();
+    this.refreshObjective();
+    this.physics.step(dt);
+    this.time += dt;
+    this.events.flush();
+  }
+
+  private refreshObjective(): void {
+    const t = this.mission.objectiveText();
+    if (t !== this.objective && !this.mission.done) this.objective = t;
+  }
+
+  // ---- player -----------------------------------------------------------
+
+  private updatePlayer(dt: number, a: Actions): void {
+    const p = this.player;
+    p.sinceAttack += dt;
+    p.recoilPitch = 0;
+    p.recoilYaw = 0;
+
+    if (a.crouchPressed) {
+      p.crouching = !p.crouching;
+      this.physics.setCharacterHalfHeight(PLAYER_ID, p.crouching ? PLAYER_CROUCH_HALF_HEIGHT : PLAYER_HALF_HEIGHT);
+    }
+    const w = p.current ? weapon(p.current) : null;
+    p.aiming = a.aim && !!w && w.kind === 'gun' && p.reloadTimer <= 0;
+
+    // Movement, relative to the camera.
+    const fwd = { x: Math.sin(p.aimYaw), z: Math.cos(p.aimYaw) };
+    const right = { x: -Math.cos(p.aimYaw), z: Math.sin(p.aimYaw) };
+    let mx = fwd.x * a.moveZ + right.x * a.moveX;
+    let mz = fwd.z * a.moveZ + right.z * a.moveX;
+    const mlen = Math.hypot(mx, mz);
+    if (mlen > 1) {
+      mx /= mlen;
+      mz /= mlen;
+    }
+    const moving = mlen > 0.1;
+    if (p.crouching && a.sprint && moving) {
+      p.crouching = false;
+      this.physics.setCharacterHalfHeight(PLAYER_ID, PLAYER_HALF_HEIGHT);
+    }
+    p.sprinting = a.sprint && moving && a.moveZ > 0.3 && !p.aiming && !p.crouching && p.stamina > 0;
+    const top = p.crouching ? SPEED.crouch : p.aiming ? SPEED.aim : p.sprinting ? SPEED.sprint : SPEED.jog;
+    const tx = mx * top;
+    const tz = mz * top;
+    const k = Math.min(1, ACCEL * dt / Math.max(0.5, Math.hypot(tx - p.velX, tz - p.velZ)));
+    p.velX += (tx - p.velX) * k;
+    p.velZ += (tz - p.velZ) * k;
+    tickStamina(p, dt, p.sprinting);
+
+    if (a.jumpPressed && p.grounded && !p.crouching && p.stamina >= JUMP_COST) {
+      spendStamina(p, JUMP_COST);
+      p.velY = JUMP_SPEED;
+      p.grounded = false;
+      this.events.emit({ type: 'jump' });
+    }
+    p.velY -= GRAVITY * dt;
+    const res = this.physics.moveCharacter(PLAYER_ID, { x: p.velX * dt, y: p.velY * dt, z: p.velZ * dt });
+    const moved = distXZ(res.position, p.pos);
+    p.pos = res.position;
+    if (res.grounded && p.velY <= 0) {
+      p.velY = 0;
+      p.grounded = true;
+    } else p.grounded = res.grounded;
+    p.speed = moved / dt;
+
+    // Facing: toward the aim when fighting, otherwise toward travel.
+    const facingAim = p.aiming || p.sinceAttack < 0.8 || p.swingTimer > 0;
+    const targetYaw = facingAim ? p.aimYaw : moving ? Math.atan2(mx, mz) : p.yaw;
+    p.yaw += angleDelta(p.yaw, targetYaw) * Math.min(1, dt * (facingAim ? 20 : 10));
+
+    // Footsteps, which enemies can hear when sprinting.
+    p.stepDistance += moved;
+    const stride = p.sprinting ? 1.6 : p.crouching ? 0.9 : 1.25;
+    if (p.grounded && p.stepDistance > stride) {
+      p.stepDistance = 0;
+      this.events.emit({ type: 'footstep', who: PLAYER_ID, at: copy(p.pos), loud: p.sprinting });
+    }
+
+    this.updateWeapons(dt, a);
+    this.updateHealing(dt, a);
+    this.updateInteraction(dt, a);
+    this.updatePickups();
+  }
+
+  private updateWeapons(dt: number, a: Actions): void {
+    const p = this.player;
+    p.fireCooldown = Math.max(0, p.fireCooldown - dt);
+    if (p.weapons.length) {
+      if (a.slot1Pressed && p.weapons.includes('pistol9')) this.equip('pistol9');
+      if (a.slot2Pressed && p.weapons.includes('bat')) this.equip('bat');
+      if (a.swapPressed) {
+        const i = p.current ? p.weapons.indexOf(p.current) : -1;
+        this.equip(p.weapons[(i + 1) % p.weapons.length]!);
+      }
+    }
+    if (!p.current) return;
+    const w = weapon(p.current);
+    if (w.kind === 'melee') {
+      this.updateSwing(dt, a, w.id);
+      return;
+    }
+    p.bloom = Math.max(0, p.bloom - w.bloomRecovery * dt);
+    if (p.reloadTimer > 0) {
+      p.reloadTimer -= dt;
+      if (p.reloadTimer <= 0) {
+        const ammo = w.ammoType!;
+        const need = w.magazine - (p.mag[w.id] ?? 0);
+        const got = Math.min(need, p.reserve[ammo] ?? 0);
+        p.mag[w.id] = (p.mag[w.id] ?? 0) + got;
+        p.reserve[ammo] = (p.reserve[ammo] ?? 0) - got;
+      }
+      return;
+    }
+    const mag = p.mag[w.id] ?? 0;
+    const reserve = p.reserve[w.ammoType!] ?? 0;
+    if (a.reloadPressed && mag < w.magazine && reserve > 0) {
+      this.startReload();
+      return;
+    }
+    if (!(a.firePressed || (a.fire && p.aiming)) || p.fireCooldown > 0) return;
+    if (mag <= 0) {
+      if (a.firePressed) this.events.emit({ type: 'dryFire' });
+      if (reserve > 0) this.startReload();
+      return;
+    }
+    p.mag[w.id] = mag - 1;
+    p.fireCooldown = 1 / w.rate;
+    p.sinceAttack = 0;
+    p.sprinting = false;
+    this.firePlayerGun(w.id);
+  }
+
+  private startReload(): void {
+    const p = this.player;
+    const w = weapon(p.current!);
+    p.reloadTimer = w.reloadTime;
+    this.events.emit({ type: 'reload', who: PLAYER_ID, weapon: w.id });
+  }
+
+  private firePlayerGun(id: string): void {
+    const p = this.player;
+    const w = weapon(id);
+    const moving = p.speed > 0.5 ? w.spreadMoving : 0;
+    const spreadDeg = (p.aiming ? w.spreadAim : w.spreadHip) + moving + p.bloom + (p.crouching ? -0.2 : 0);
+    p.bloom += w.bloomPerShot;
+    // Aim at what is under the crosshair, then shoot from the muzzle so cover still works.
+    const pivot = shoulderPivot(p);
+    const aimDir = dirFromYawPitch(p.aimYaw, p.aimPitch);
+    const aimHit = this.physics.castRay(pivot, aimDir, w.range, { ignore: PLAYER_ID });
+    const aimPoint = aimHit
+      ? aimHit.point
+      : { x: pivot.x + aimDir.x * w.range, y: pivot.y + aimDir.y * w.range, z: pivot.z + aimDir.z * w.range };
+    const muzzle = this.playerMuzzle();
+    const dir = jitterDir(norm(sub(aimPoint, muzzle)), (Math.max(0.1, spreadDeg) * Math.PI) / 180, this.rand);
+    this.stats.shotsFired++;
+    const hit = this.resolveShot(PLAYER_ID, muzzle, dir, w.id);
+    if (hit) this.stats.shotsHit++;
+    p.recoilPitch = w.recoilPitch * (0.8 + this.rand() * 0.4) * (p.crouching ? 0.75 : 1);
+    p.recoilYaw = (this.rand() - 0.5) * 2 * w.recoilYaw;
+    this.alertByNoise(muzzle, 45);
+  }
+
+  playerMuzzle(): Vec3 {
+    const p = this.player;
+    const f = { x: Math.sin(p.aimYaw), z: Math.cos(p.aimYaw) };
+    const r = { x: -Math.cos(p.aimYaw), z: Math.sin(p.aimYaw) };
+    return {
+      x: p.pos.x + f.x * 0.55 + r.x * 0.2,
+      y: p.pos.y + (p.crouching ? 1.0 : 1.42),
+      z: p.pos.z + f.z * 0.55 + r.z * 0.2,
+    };
+  }
+
+  /** Casts a bullet and applies damage. Returns whether it hit a character. */
+  resolveShot(shooter: string, from: Vec3, dir: Vec3, weaponId: string): boolean {
+    const w = weapon(weaponId);
+    const hit = this.physics.castRay(from, dir, w.range, { ignore: shooter });
+    const to = hit ? hit.point : { x: from.x + dir.x * w.range, y: from.y + dir.y * w.range, z: from.z + dir.z * w.range };
+    let hitChar = false;
+    if (hit?.owner && hit.owner !== shooter) {
+      const mult = falloff(hit.distance, w.falloffStart, w.range, w.falloffMin);
+      hitChar = this.damageCharacter(hit.owner, w.damage * mult, from, hit.point, shooter);
+      this.events.emit({ type: 'impact', at: hit.point, normal: hit.normal, surface: 'flesh' });
+    } else if (hit) {
+      this.events.emit({ type: 'impact', at: hit.point, normal: hit.normal, surface: 'world' });
+    }
+    this.events.emit({ type: 'shot', shooter, from, to, hit: hitChar, weapon: weaponId });
+    return hitChar;
+  }
+
+  /** Applies a hit to a character by id, using the hit height to pick the body zone. */
+  damageCharacter(id: string, base: number, from: Vec3, at: Vec3, attacker: string): boolean {
+    if (id === PLAYER_ID) {
+      const p = this.player;
+      if (!p.alive) return false;
+      const { mult } = hitZoneMultiplier(at.y - p.pos.y, p.crouching);
+      const amount = base * Math.min(mult, 1.5) * this.difficulty;
+      const taken = applyDamage(p, amount);
+      this.stats.damageTaken += taken;
+      this.events.emit({ type: 'damage', target: PLAYER_ID, amount: taken, from, headshot: false });
+      if (p.health <= 0) this.killPlayer();
+      return true;
+    }
+    const e = this.enemies.find((x) => x.id === id);
+    if (!e || e.state === 'dead') return false;
+    const { mult, head } = hitZoneMultiplier(at.y - e.pos.y, e.crouching);
+    if (attacker === PLAYER_ID && head) this.stats.headshots++;
+    damageEnemy(this, e, base * mult, from, head);
+    return true;
+  }
+
+  private updateSwing(dt: number, a: Actions, id: string): void {
+    const p = this.player;
+    const w = weapon(id);
+    if (p.swingTimer > 0) {
+      p.swingTimer -= dt;
+      const period = 1 / w.rate;
+      // The bat connects partway through the swing.
+      if (!p.swingHitDone && p.swingTimer < period * 0.55) {
+        p.swingHitDone = true;
+        this.resolveSwing(w.id);
+      }
+      return;
+    }
+    if (!a.firePressed) return;
+    const tired = p.stamina < w.staminaCost;
+    spendStamina(p, w.staminaCost);
+    p.swingTimer = (1 / w.rate) * (tired ? 1.8 : 1);
+    p.swingHitDone = false;
+    p.sinceAttack = 0;
+    this.events.emit({ type: 'swing', who: PLAYER_ID });
+  }
+
+  private resolveSwing(id: string): void {
+    const p = this.player;
+    const w = weapon(id);
+    const f = { x: Math.sin(p.yaw), z: Math.cos(p.yaw) };
+    for (const e of this.enemies) {
+      if (e.state === 'dead') continue;
+      const d = distXZ(e.pos, p.pos);
+      if (d > w.range + 0.3) continue;
+      const to = norm({ x: e.pos.x - p.pos.x, y: 0, z: e.pos.z - p.pos.z });
+      if (to.x * f.x + to.z * f.z < 0.5) continue;
+      const unaware = e.state === 'idle';
+      this.stats.shotsHit++;
+      damageEnemy(this, e, w.damage * (unaware ? 2.2 : 1), p.pos, false);
+      this.events.emit({ type: 'impact', at: { x: e.pos.x, y: e.pos.y + 1.3, z: e.pos.z }, normal: { x: -to.x, y: 0, z: -to.z }, surface: 'flesh' });
+    }
+    this.alertByNoise(p.pos, 8);
+  }
+
+  private updateHealing(dt: number, a: Actions): void {
+    const p = this.player;
+    if (a.healPressed && p.medkits > 0 && p.health < MAX_HEALTH && p.healLeft <= 0) {
+      p.medkits--;
+      p.healLeft = MEDKIT_HEAL;
+      this.events.emit({ type: 'heal', amount: MEDKIT_HEAL });
+    }
+    if (p.healLeft > 0) {
+      const h = Math.min(p.healLeft, (MEDKIT_HEAL / MEDKIT_TIME) * dt);
+      p.healLeft -= h;
+      p.health = Math.min(MAX_HEALTH, p.health + h);
+    }
+  }
+
+  private updateInteraction(dt: number, a: Actions): void {
+    const p = this.player;
+    const targetId = this.mission.currentTarget();
+    const it = targetId ? this.level.interactables.find((i) => i.id === targetId) : undefined;
+    const inReach = !!it && dist({ x: p.pos.x, y: p.pos.y + 1, z: p.pos.z }, it.pos) < it.radius;
+    p.interactTarget = inReach ? it!.id : null;
+    if (!inReach || !it) {
+      p.holdProgress = 0;
+      return;
+    }
+    if (it.hold > 0) {
+      if (a.interact) {
+        p.holdProgress += dt / it.hold;
+        if (p.holdProgress >= 1) {
+          p.holdProgress = 0;
+          this.mission.notifyInteract(it.id);
+        }
+      } else p.holdProgress = 0;
+    } else if (a.interactPressed) {
+      this.mission.notifyInteract(it.id);
+    }
+  }
+
+  private updatePickups(): void {
+    const p = this.player;
+    for (const pk of this.level.pickups) {
+      if (this.taken.has(pk.id)) continue;
+      if (distXZ(pk.pos, p.pos) > PICKUP_RADIUS || Math.abs(pk.pos.y - (p.pos.y + 0.8)) > 1.4) continue;
+      if (pk.item === 'ammo9' && !p.weapons.includes('pistol9')) continue;
+      this.taken.add(pk.id);
+      if (pk.item === 'medkit') p.medkits += pk.amount;
+      else p.reserve['ammo9'] = (p.reserve['ammo9'] ?? 0) + pk.amount;
+      this.events.emit({ type: 'pickup', item: pk.item, amount: pk.amount });
+    }
+  }
+
+  equip(id: string): void {
+    const p = this.player;
+    if (p.current === id || !p.weapons.includes(id)) return;
+    p.current = id;
+    p.reloadTimer = 0;
+    p.swingTimer = 0;
+  }
+
+  private killPlayer(): void {
+    const p = this.player;
+    p.alive = false;
+    p.health = 0;
+    this.status = 'dead';
+    this.events.emit({ type: 'playerDied' });
+  }
+
+  // ---- AI support -------------------------------------------------------
+
+  /** Wakes enemies within earshot of a noise. */
+  alertByNoise(at: Vec3, radius: number): void {
+    for (const e of this.enemies) {
+      if (e.state === 'idle' && distXZ(e.pos, at) < radius) {
+        e.state = 'combat';
+        e.lastKnown = copy(this.player.pos);
+        e.reactTimer = 0.35 + this.rand() * 0.3;
+        this.events.emit({ type: 'alert', who: e.id });
+      }
+    }
+  }
+
+  lightAt(pos: Vec3): number {
+    return lightLevel(this.level, this.flags.has('lightsRestored'), pos);
+  }
+
+  // ---- mission host -----------------------------------------------------
+
+  runAction(a: MissionAction): void {
+    switch (a.type) {
+      case 'dialogue':
+        this.events.emit({ type: 'dialogue', speaker: a.speaker, lines: a.lines });
+        break;
+      case 'giveWeapon': {
+        const p = this.player;
+        const w = weapon(a.weapon);
+        if (!p.weapons.includes(w.id)) p.weapons.push(w.id);
+        if (w.kind === 'gun') {
+          p.mag[w.id] = w.magazine;
+          p.reserve[w.ammoType!] = (p.reserve[w.ammoType!] ?? 0) + a.ammo;
+        }
+        p.current = w.id;
+        break;
+      }
+      case 'spawnGroup':
+        for (const s of this.level.spawns.filter((x) => x.group === a.group)) {
+          if (this.enemies.some((e) => e.id === s.id)) continue;
+          this.enemies.push(createEnemy(this, s));
+        }
+        break;
+      case 'setFlag':
+        this.flags.add(a.flag);
+        if (a.flag === 'lightsRestored') this.events.emit({ type: 'lights', restored: true });
+        break;
+    }
+  }
+
+  isInZone(zone: string): boolean {
+    const z = this.level.zones.find((x) => x.id === zone);
+    const p = this.player.pos;
+    return !!z && p.x > z.x0 && p.x < z.x1 && p.z > z.z0 && p.z < z.z1;
+  }
+
+  groupRemaining(group: string): { alive: number; total: number } {
+    const total = this.level.spawns.filter((s) => s.group === group).length;
+    const members = this.enemies.filter((e) => e.group === group);
+    const spawned = members.length;
+    const alive = members.filter((e) => e.state !== 'dead').length + (total - spawned);
+    return { alive: spawned ? alive : total, total };
+  }
+
+  checkpoint(stepIndex: number): void {
+    const snap = this.snapshot(true, stepIndex);
+    this.lastCheckpoint = snap;
+    this.onCheckpoint?.(snap);
+    if (stepIndex > 0) this.events.emit({ type: 'checkpoint' });
+  }
+
+  objectiveChanged(text: string, stepIndex: number): void {
+    this.objective = text;
+    this.events.emit({ type: 'objective', text, stepIndex });
+  }
+
+  complete(): void {
+    this.status = 'complete';
+    this.events.emit({ type: 'missionComplete' });
+  }
+
+  // ---- saves ------------------------------------------------------------
+
+  snapshot(pendingOnStart = false, stepIndex = this.mission.stepIndex): Snapshot {
+    const p = this.player;
+    return {
+      version: 1,
+      savedAt: Date.now(),
+      missionId: this.mission.def.id,
+      stepIndex,
+      pendingOnStart,
+      flags: [...this.flags],
+      time: this.time,
+      taken: [...this.taken],
+      stats: { ...this.stats },
+      player: {
+        pos: copy(p.pos),
+        yaw: p.yaw,
+        health: p.health,
+        stamina: p.stamina,
+        weapons: [...p.weapons],
+        current: p.current,
+        mag: { ...p.mag },
+        reserve: { ...p.reserve },
+        medkits: p.medkits,
+      },
+      enemies: pendingOnStart
+        ? []
+        : this.enemies.map((e) => ({ id: e.id, pos: copy(e.pos), health: e.state === 'dead' ? 0 : e.health })),
+    };
+  }
+
+  /** True when no enemy is fighting, so a manual save can keep the exact position. */
+  canSaveHere(): boolean {
+    return this.status === 'playing' && !this.enemies.some((e) => e.state === 'combat');
+  }
+
+  restore(s: Snapshot): void {
+    if (s.missionId !== this.mission.def.id) throw new Error(`Save is for mission ${s.missionId}`);
+    for (const e of this.enemies) this.physics.removeCharacter(e.id);
+    this.enemies = [];
+    this.flags = new Set(s.flags);
+    this.taken = new Set(s.taken);
+    this.stats = { ...s.stats };
+    this.time = s.time;
+    this.status = 'playing';
+    const p = this.freshPlayer();
+    Object.assign(p, {
+      pos: copy(s.player.pos),
+      prevPos: copy(s.player.pos),
+      yaw: s.player.yaw,
+      prevYaw: s.player.yaw,
+      aimYaw: s.player.yaw,
+      health: s.player.health,
+      stamina: s.player.stamina,
+      weapons: [...s.player.weapons],
+      current: s.player.current,
+      mag: { ...s.player.mag },
+      reserve: { ...s.player.reserve },
+      medkits: s.player.medkits,
+    });
+    this.player = p;
+    this.physics.setCharacterHalfHeight(PLAYER_ID, PLAYER_HALF_HEIGHT);
+    this.physics.setCharacterPosition(PLAYER_ID, p.pos);
+    for (const se of s.enemies) {
+      const spawn = this.level.spawns.find((x) => x.id === se.id);
+      if (!spawn) continue;
+      const e = createEnemy(this, { ...spawn, pos: se.pos });
+      if (se.health <= 0) {
+        e.health = 0;
+        e.state = 'dead';
+        e.diedAt = -10;
+        this.physics.removeCharacter(e.id);
+      } else {
+        e.health = se.health;
+        e.state = 'combat';
+        e.lastKnown = copy(p.pos);
+        e.reactTimer = 1;
+      }
+      this.enemies.push(e);
+    }
+    if (s.pendingOnStart) {
+      this.lastCheckpoint = s;
+    }
+    this.mission.resume(s.stepIndex, s.pendingOnStart);
+    if (this.flags.has('lightsRestored')) this.events.emit({ type: 'lights', restored: true });
+    this.events.flush();
+  }
+
+  /** Current interactable the HUD should prompt for. */
+  interactPrompt(): { text: string; hold: boolean; progress: number } | null {
+    const id = this.player.interactTarget;
+    if (!id) return null;
+    const it = this.level.interactables.find((i) => i.id === id)!;
+    return { text: it.prompt, hold: it.hold > 0, progress: this.player.holdProgress };
+  }
+
+  /** Clamp the camera pitch range shared by input and AI-free code. */
+  static clampPitch(pitch: number): number {
+    return clamp(pitch, -1.2, 1.1);
+  }
+}
