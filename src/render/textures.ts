@@ -256,6 +256,8 @@ export interface FacadeOptions {
   seed: number;
   /** Fraction of windows lit (most of the block is blacked out). */
   lit: number;
+  /** Texture detail cap in pixels per metre; lower for streets seen less closely. */
+  maxPpm?: number;
 }
 
 export interface WindowRect {
@@ -275,7 +277,7 @@ export interface WindowRect {
  * left transparent in the alpha map so real glass and rooms can sit behind them.
  */
 export function facadeTextures(o: FacadeOptions): { map: THREE.Texture; alpha: THREE.Texture; normal: THREE.Texture; windows: WindowRect[]; ppm: number } {
-  const ppm = Math.min(40, 2048 / o.width, 1024 / o.height);
+  const ppm = Math.min(o.maxPpm ?? 40, 2048 / o.width, 1024 / o.height);
   const W = Math.ceil(o.width * ppm);
   const H = Math.ceil(o.height * ppm);
   const [c, ctx] = canvas(W, H);

@@ -66,8 +66,10 @@ export function addProp(batch: MeshBatcher, p: PropDef): void {
       part('glass', box(0.8, 0.6, 2.02), 2.05, 1.65, 0);
       part('chrome', box(5.24, 0.18, 2.04), 0, 0.42, 0);
       for (const [x, z] of [[1.7, 0.92], [1.7, -0.92], [-1.7, 0.92], [-1.7, -0.92]] as const) part('tyre', wheel(), x, 0.33, z);
-      part('van-logo', new THREE.PlaneGeometry(2.6, 0.6), -0.4, 1.5, 1.012);
-      part('van-logo', new THREE.PlaneGeometry(2.6, 0.6), -0.4, 1.5, -1.012, Math.PI);
+      if (p.id.includes('kestrel')) {
+        part('van-logo', new THREE.PlaneGeometry(2.6, 0.6), -0.4, 1.5, 1.012);
+        part('van-logo', new THREE.PlaneGeometry(2.6, 0.6), -0.4, 1.5, -1.012, Math.PI);
+      }
       break;
     }
     case 'bus': {

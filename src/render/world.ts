@@ -1,10 +1,12 @@
 import * as THREE from 'three/webgpu';
-import type { BuildingDef, LampDef, LevelDef } from '../content/schemas';
+import { angleOf, rectToWorld, toWorld, type Placement } from '../content/placement';
+import type { BuildingDef, LampDef, LevelDef, LightDef } from '../content/schemas';
 import { mulberry32 } from '../core/math';
-import { interiorWalls, SIDEWALK_HEIGHT } from '../sim/levelPhysics';
+import { interiorWalls, sidewalkRects, SIDEWALK_HEIGHT } from '../sim/levelPhysics';
 import { addDressing } from './dressing';
 import { MeshBatcher, placed, worldBox } from './geometry';
 import { addProp, propMaterial } from './props';
+import { isShared, shared } from './shared';
 import {
   asphaltTextures,
   facadeTextures,
@@ -22,12 +24,14 @@ import {
 
 export interface LampVisual {
   def: LampDef;
-  light: THREE.SpotLight | null;
   bulb: THREE.Mesh;
   cone: THREE.Mesh;
+  /** World position of the lamp head, and where its light points. */
   head: THREE.Vector3;
+  target: THREE.Vector3;
   /** 0..1 current brightness. */
   level: number;
+  glow: Glow;
 }
 
 /** A bright source whose reflection is smeared across the wet road. */
@@ -58,16 +62,32 @@ export interface Puddle {
   r: number;
 }
 
-export interface WorldVisual {
+export interface SignSpot {
+  pos: THREE.Vector3;
+  color: THREE.Color;
+  glow: Glow;
+}
+
+/** A fixed light from the level data (a shop's ceiling light, a floodlight), in world space. */
+export interface AreaLight {
+  def: LightDef;
+  pos: THREE.Vector3;
+  level: number;
+}
+
+/** Everything drawn for one street or junction, already placed in the world. */
+export interface StreetVisual {
+  id: string;
   root: THREE.Group;
   lamps: LampVisual[];
   /** Lights and emissive parts that come on when power is restored. */
-  restorables: { mat: THREE.MeshStandardMaterial; on: number }[];
-  signLights: THREE.PointLight[];
-  interiorLight: THREE.PointLight;
+  restorables: { mat: THREE.MeshStandardMaterial; on: number; flag: string }[];
+  signs: SignSpot[];
+  lights: AreaLight[];
   glows: Glow[];
   shelters: Shelter[];
   puddles: Puddle[];
+  dispose(): void;
 }
 
 const BULB_ON = new THREE.Color('#ffcf8a');
@@ -115,107 +135,154 @@ function fenceTexture(): THREE.Texture {
   return t;
 }
 
-function wallMaterial(style: string): THREE.MeshStandardMaterial {
+export function wallMaterial(style: string): THREE.MeshStandardMaterial {
+  return shared(`wall:${style}`, () =>
+    style === 'fence'
+      ? new THREE.MeshStandardMaterial({ map: fenceTexture(), alphaTest: 0.5, side: THREE.DoubleSide, metalness: 0.6, roughness: 0.5 })
+      : new THREE.MeshStandardMaterial({
+          map: wallTexture(style),
+          normalMap: wallNormal(style),
+          normalScale: new THREE.Vector2(1.2, 1.2),
+          roughness: 0.78,
+          metalness: 0,
+        }),
+  );
+}
+
+/** The asphalt laid under the whole district. */
+export function asphaltMaterial(repeatX: number, repeatZ: number): THREE.MeshStandardMaterial {
+  const asphalt = asphaltTextures();
+  for (const t of [asphalt.map, asphalt.rough, asphalt.normal]) t.repeat.set(repeatX, repeatZ);
   return new THREE.MeshStandardMaterial({
-    map: wallTexture(style),
-    normalMap: wallNormal(style),
-    normalScale: new THREE.Vector2(1.2, 1.2),
-    roughness: 0.78,
+    map: asphalt.map,
+    roughnessMap: asphalt.rough,
+    normalMap: asphalt.normal,
+    normalScale: new THREE.Vector2(0.9, 0.9),
+    roughness: 1,
     metalness: 0,
+    color: '#8c8c90',
   });
 }
 
-export function buildWorld(level: LevelDef): WorldVisual {
+function groundMaterial(key: string): THREE.Material {
+  return shared(`ground:${key}`, () => {
+    switch (key) {
+      case 'line':
+        return new THREE.MeshStandardMaterial({ color: '#a8913f', roughness: 0.35 });
+      case 'edge':
+        return new THREE.MeshStandardMaterial({ color: '#9a9890', roughness: 0.4 });
+      case 'walk':
+        return new THREE.MeshStandardMaterial({ map: sidewalkTexture(), normalMap: sidewalkNormal(), roughness: 0.55, color: '#b0aca4' });
+      case 'curb':
+        return new THREE.MeshStandardMaterial({ color: '#8a8780', roughness: 0.5, normalMap: wallNormal('concrete') });
+      case 'gutter':
+        return new THREE.MeshStandardMaterial({ color: '#0d0e10', roughness: 0.08, transparent: true, opacity: 0.7, depthWrite: false });
+      case 'tile-a':
+        return new THREE.MeshStandardMaterial({ map: tileTexture('#d8d4c8', '#3c5f66'), roughness: 0.3 });
+      case 'tile-b':
+        return new THREE.MeshStandardMaterial({ map: tileTexture('#5a4632', '#4a3a2a'), roughness: 0.3 });
+      case 'lamp':
+        return new THREE.MeshStandardMaterial({ color: '#2a2d30', roughness: 0.45, metalness: 0.8 });
+      case 'sign-back':
+        return new THREE.MeshStandardMaterial({ color: '#141416', roughness: 0.4, metalness: 0.6 });
+      default: {
+        // puddle-N
+        return new THREE.MeshStandardMaterial({
+          color: '#07080a',
+          roughness: 0.03,
+          metalness: 0.15,
+          alphaMap: puddleTexture(Number(key.slice(7))),
+          transparent: true,
+          depthWrite: false,
+          polygonOffset: true,
+          polygonOffsetFactor: -2,
+        });
+      }
+    }
+  });
+}
+
+/**
+ * Builds one street or junction from its local-frame level, placed in the world. A generator, so
+ * the city can spread the work over several frames: it yields after each costly piece.
+ */
+export function* buildStreet(level: LevelDef, at: Placement, opts: { seed: number; detail: number }): Generator<void, StreetVisual> {
   const root = new THREE.Group();
-  root.name = 'world';
-  const restorables: WorldVisual['restorables'] = [];
+  root.name = `street:${level.id}`;
+  root.position.set(at.x, 0, at.z);
+  root.rotation.y = angleOf(at);
+  const restorables: StreetVisual['restorables'] = [];
   const glows: Glow[] = [];
   const shelters: Shelter[] = [];
   const puddles: Puddle[] = [];
-
-  // ---- ground ---------------------------------------------------------
-  const asphalt = asphaltTextures();
-  for (const t of [asphalt.map, asphalt.rough, asphalt.normal]) t.repeat.set(30, 20);
-  const road = new THREE.Mesh(
-    new THREE.PlaneGeometry(240, 160).rotateX(-Math.PI / 2),
-    new THREE.MeshStandardMaterial({
-      map: asphalt.map,
-      roughnessMap: asphalt.rough,
-      normalMap: asphalt.normal,
-      normalScale: new THREE.Vector2(0.9, 0.9),
-      roughness: 1,
-      metalness: 0,
-      color: '#8c8c90',
+  const W = (x: number, y: number, z: number) => {
+    const p = toWorld(at, { x, y, z });
+    return new THREE.Vector3(p.x, p.y, p.z);
+  };
+  const shelterW = (s: Shelter): Shelter => ({
+    ...rectToWorld(at, s),
+    y: s.y,
+    drips: s.drips.map(([x0, z0, x1, z1]) => {
+      const a = toWorld(at, { x: x0, y: 0, z: z0 });
+      const b = toWorld(at, { x: x1, y: 0, z: z1 });
+      return [a.x, a.z, b.x, b.z] as [number, number, number, number];
     }),
-  );
-  road.receiveShadow = true;
-  root.add(road);
+  });
+  const half = level.span / 2;
+  const street = level.kind === 'street';
+  const rnd = mulberry32(opts.seed);
 
-  // Lane markings: worn paint, glossy where wet.
-  const lineMat = new THREE.MeshStandardMaterial({ color: '#a8913f', roughness: 0.35 });
-  const edgeMat = new THREE.MeshStandardMaterial({ color: '#9a9890', roughness: 0.4 });
-  const lines = new MeshBatcher();
-  const rnd = mulberry32(5);
-  for (const z of [0.09, -0.09]) for (let x = -76; x < 76; x += 6) lines.add('line', new THREE.PlaneGeometry(3 - rnd() * 0.4, 0.12).rotateX(-Math.PI / 2), placed(x, 0.006, z));
-  // Parking bay ticks along both curbs and a crosswalk at the east end.
-  for (let x = -70; x < 70; x += 6.5) for (const z of [3.9, -3.9]) lines.add('edge', new THREE.PlaneGeometry(0.1, 1.2).rotateX(-Math.PI / 2), placed(x, 0.006, z));
-  for (let z = -4.4; z <= 4.4; z += 0.9) lines.add('edge', new THREE.PlaneGeometry(2.4, 0.45).rotateX(-Math.PI / 2), placed(61, 0.006, z));
-  root.add(lines.build((k) => (k === 'line' ? lineMat : edgeMat), { cast: false }));
-
-  const walk = sidewalkTexture();
-  const walkMat = new THREE.MeshStandardMaterial({ map: walk, normalMap: sidewalkNormal(), roughness: 0.55, color: '#b0aca4' });
-  const walkBatch = new MeshBatcher();
-  for (const z of [6.5, -6.5]) walkBatch.add('walk', worldBox(156, SIDEWALK_HEIGHT, 3), placed(0, SIDEWALK_HEIGHT / 2, z));
-  root.add(walkBatch.build(() => walkMat, { cast: false }));
-  const curbMat = new THREE.MeshStandardMaterial({ color: '#8a8780', roughness: 0.5, normalMap: wallNormal('concrete') });
-  const curbs = new MeshBatcher();
-  for (const z of [5.04, -5.04]) curbs.add('curb', worldBox(156, SIDEWALK_HEIGHT + 0.01, 0.16, 1), placed(0, SIDEWALK_HEIGHT / 2, z));
-  root.add(curbs.build(() => curbMat, { cast: false }));
-  // Gutters: a darker, wetter strip along each curb.
-  const gutterMat = new THREE.MeshStandardMaterial({ color: '#0d0e10', roughness: 0.08, transparent: true, opacity: 0.7, depthWrite: false });
-  for (const z of [4.8, -4.8]) {
-    const g = new THREE.Mesh(new THREE.PlaneGeometry(156, 0.36).rotateX(-Math.PI / 2), gutterMat);
-    g.position.set(0, 0.004, z);
-    g.renderOrder = 1;
-    root.add(g);
+  // ---- road markings, sidewalks, curbs and gutters --------------------------------
+  const flat = new MeshBatcher();
+  if (street) {
+    for (const z of [0.09, -0.09]) for (let x = -half + 2; x < half - 2; x += 6) flat.add('line', new THREE.PlaneGeometry(3 - rnd() * 0.4, 0.12).rotateX(-Math.PI / 2), placed(x, 0.006, z));
+    // Parking bay ticks along both curbs and a crosswalk at each end.
+    for (let x = -half + 8; x < half - 8; x += 6.5) for (const z of [3.9, -3.9]) flat.add('edge', new THREE.PlaneGeometry(0.1, 1.2).rotateX(-Math.PI / 2), placed(x, 0.006, z));
+    for (const x of [-half + 2.5, half - 2.5]) for (let z = -4.4; z <= 4.4; z += 0.9) flat.add('edge', new THREE.PlaneGeometry(2.4, 0.45).rotateX(-Math.PI / 2), placed(x, 0.006, z));
+  }
+  for (const r of sidewalkRects(level)) flat.add('walk', worldBox(r.x1 - r.x0, SIDEWALK_HEIGHT, r.z1 - r.z0), placed((r.x0 + r.x1) / 2, SIDEWALK_HEIGHT / 2, (r.z0 + r.z1) / 2));
+  if (street) {
+    for (const z of [5.04, -5.04]) flat.add('curb', worldBox(level.span, SIDEWALK_HEIGHT + 0.01, 0.16, 1), placed(0, SIDEWALK_HEIGHT / 2, z));
+  }
+  root.add(flat.build(groundMaterial, { cast: false }));
+  if (street) {
+    for (const z of [4.8, -4.8]) {
+      const g = new THREE.Mesh(new THREE.PlaneGeometry(level.span, 0.36).rotateX(-Math.PI / 2), groundMaterial('gutter'));
+      g.position.set(0, 0.004, z);
+      g.renderOrder = 1;
+      root.add(g);
+    }
   }
 
   // Standing water: irregular puddles with a near-mirror surface.
-  const puddleMats = [11, 23, 37].map(
-    (seed) =>
-      new THREE.MeshStandardMaterial({
-        color: '#07080a',
-        roughness: 0.03,
-        metalness: 0.15,
-        alphaMap: puddleTexture(seed),
-        transparent: true,
-        depthWrite: false,
-        polygonOffset: true,
-        polygonOffsetFactor: -2,
-      }),
-  );
-  const pr = mulberry32(808);
   const addPuddle = (x: number, y: number, z: number, r: number, i: number) => {
-    const m = new THREE.Mesh(new THREE.PlaneGeometry(r * 2, r * 2 * (0.6 + pr() * 0.4)).rotateX(-Math.PI / 2), puddleMats[i % 3]!);
-    m.rotation.y = pr() * Math.PI;
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(r * 2, r * 2 * (0.6 + rnd() * 0.4)).rotateX(-Math.PI / 2), groundMaterial(`puddle-${[11, 23, 37][i % 3]}`));
+    m.rotation.y = rnd() * Math.PI;
     m.position.set(x, y, z);
     m.renderOrder = 2;
     m.receiveShadow = true;
     root.add(m);
-    puddles.push({ x, z, y, r: r * 0.7 });
+    const w = toWorld(at, { x, y, z });
+    puddles.push({ x: w.x, z: w.z, y, r: r * 0.7 });
   };
-  for (let i = 0; i < 46; i++) {
-    const onWalk = pr() < 0.25;
-    const x = -66 + pr() * 132;
-    const z = onWalk ? (pr() < 0.5 ? 1 : -1) * (5.6 + pr() * 2.2) : (pr() - 0.5) * 9.4;
-    addPuddle(x, onWalk ? SIDEWALK_HEIGHT + 0.004 : 0.008, z, onWalk ? 0.6 + pr() * 1.0 : 1.2 + pr() * 2.4, i);
+  const puddleCount = street ? Math.round((46 * level.span) / 156) : 3;
+  for (let i = 0; i < puddleCount; i++) {
+    const onWalk = street && rnd() < 0.25;
+    const x = street ? -(half - 12) + rnd() * (level.span - 24) : (rnd() - 0.5) * 9;
+    const z = onWalk ? (rnd() < 0.5 ? 1 : -1) * (5.6 + rnd() * 2.2) : (rnd() - 0.5) * 9.4;
+    addPuddle(x, onWalk ? SIDEWALK_HEIGHT + 0.004 : 0.008, z, onWalk ? 0.6 + rnd() * 1.0 : 1.2 + rnd() * 2.4, i);
   }
-  for (let i = 0; i < 12; i++) addPuddle(-42 + pr() * 72, 0.008, 23 + pr() * 6, 0.8 + pr() * 1.6, i);
+  for (const lane of level.lanes) {
+    const n = Math.round(((lane.x1 - lane.x0) * (lane.z1 - lane.z0)) / 55);
+    for (let i = 0; i < n; i++) addPuddle(lane.x0 + 1 + rnd() * (lane.x1 - lane.x0 - 2), 0.008, lane.z0 + 1 + rnd() * (lane.z1 - lane.z0 - 2), 0.8 + rnd() * 1.6, i);
+  }
+  yield;
 
   // ---- buildings --------------------------------------------------------
   const walls = new MeshBatcher();
   const floors = new MeshBatcher();
   const windowParts = new MeshBatcher();
+  const own: THREE.Material[] = [];
   for (const b of level.buildings) {
     const bottom = b.interior ? b.interior.floorHeight + 0.3 : b.y0;
     // The street face is a separate plane with window openings; the masonry box starts
@@ -234,81 +301,72 @@ export function buildWorld(level: LevelDef): WorldVisual {
       );
       // The shop's ceiling slab spans the full depth.
       walls.add(b.style, worldBox(b.x1 - b.x0, 0.3, b.z1 - b.z0), placed((b.x0 + b.x1) / 2, bottom - 0.15, (b.z0 + b.z1) / 2));
-      shelters.push({ x0: b.x0, x1: b.x1, z0: Math.min(b.z0, b.z1), z1: Math.max(b.z0, b.z1), y: b.interior.floorHeight, drips: [] });
+      shelters.push(shelterW({ x0: b.x0, x1: b.x1, z0: Math.min(b.z0, b.z1), z1: Math.max(b.z0, b.z1), y: b.interior.floorHeight, drips: [] }));
     }
     walls.add(b.style, worldBox(b.x1 - b.x0, b.h - bottom, z1 - z0), placed((b.x0 + b.x1) / 2, (bottom + b.h) / 2, (z0 + z1) / 2));
     // End walls and roof close the gap behind the facade.
     for (const x of [b.x0 + 0.15, b.x1 - 0.15]) walls.add(b.style, worldBox(0.3, b.h - bottom, ROOM_DEPTH), placed(x, (bottom + b.h) / 2, zs));
     walls.add('concrete', worldBox(b.x1 - b.x0, 0.3, ROOM_DEPTH), placed((b.x0 + b.x1) / 2, b.h - 0.15, zs));
-    shelters.push({ x0: b.x0, x1: b.x1, z0: Math.min(b.z0, b.z1), z1: Math.max(b.z0, b.z1), y: b.h, drips: [] });
-    root.add(facade(b, restorables, windowParts));
+    // Roof parapet and cornice break up the skyline.
+    walls.add('concrete', worldBox(b.x1 - b.x0, 0.6, 0.3), placed((b.x0 + b.x1) / 2, b.h + 0.3, b.faces === 1 ? b.z0 + 0.15 : b.z1 - 0.15));
+    walls.add('concrete', worldBox(b.x1 - b.x0 + 0.2, 0.2, 0.5), placed((b.x0 + b.x1) / 2, b.h - 0.1, b.faces === 1 ? b.z0 - 0.15 : b.z1 + 0.15));
+    shelters.push(shelterW({ x0: b.x0, x1: b.x1, z0: Math.min(b.z0, b.z1), z1: Math.max(b.z0, b.z1), y: b.h, drips: [] }));
+    root.add(facade(b, restorables, windowParts, own, opts.detail));
+    yield;
   }
   for (const w of level.walls) {
     if (w.style === 'invisible') continue;
-    walls.add(w.style === 'fence' ? 'fence' : w.style, worldBox(w.x1 - w.x0, w.h, w.z1 - w.z0), placed((w.x0 + w.x1) / 2, w.y0 + w.h / 2, (w.z0 + w.z1) / 2));
-    shelters.push({ x0: w.x0, x1: w.x1, z0: w.z0, z1: w.z1, y: w.y0 + w.h, drips: [] });
+    walls.add(w.style, worldBox(w.x1 - w.x0, w.h, w.z1 - w.z0), placed((w.x0 + w.x1) / 2, w.y0 + w.h / 2, (w.z0 + w.z1) / 2));
+    shelters.push(shelterW({ x0: w.x0, x1: w.x1, z0: w.z0, z1: w.z1, y: w.y0 + w.h, drips: [] }));
   }
-  // Covered market canopy over the south lot, with a gutter lip that drips along its edges.
-  walls.add('concrete', worldBox(28, 0.3, 14), placed(-36, 4.75, -15));
-  walls.add('concrete', worldBox(28, 0.25, 0.12), placed(-36, 4.55, -8.06));
-  shelters.push({ x0: -50, x1: -22, z0: -22, z1: -8, y: 4.45, drips: [[-50, -8, -22, -8], [-50, -8, -50, -22], [-22, -8, -22, -22]] });
-  // Roof parapets and cornices break up the skyline.
-  for (const b of level.buildings) {
-    const z = b.faces === 1 ? b.z0 + 0.15 : b.z1 - 0.15;
-    walls.add('concrete', worldBox(b.x1 - b.x0, 0.6, 0.3), placed((b.x0 + b.x1) / 2, b.h + 0.3, z));
-    walls.add('concrete', worldBox(b.x1 - b.x0 + 0.2, 0.2, 0.5), placed((b.x0 + b.x1) / 2, b.h - 0.1, b.faces === 1 ? b.z0 - 0.15 : b.z1 + 0.15));
+  // Canopies (a covered market, a loading bay) with a gutter lip that drips along the open edges.
+  for (const c of level.canopies) {
+    const edge = Math.abs(c.z0) < Math.abs(c.z1) ? c.z0 : c.z1;
+    walls.add('concrete', worldBox(c.x1 - c.x0, 0.3, c.z1 - c.z0), placed((c.x0 + c.x1) / 2, c.y + 0.15, (c.z0 + c.z1) / 2));
+    walls.add('concrete', worldBox(c.x1 - c.x0, 0.25, 0.12), placed((c.x0 + c.x1) / 2, c.y - 0.05, edge + Math.sign(edge) * -0.06));
+    const back = edge === c.z0 ? c.z1 : c.z0;
+    shelters.push(shelterW({ x0: c.x0, x1: c.x1, z0: c.z0, z1: c.z1, y: c.y - 0.15, drips: [[c.x0, edge, c.x1, edge], [c.x0, edge, c.x0, back], [c.x1, edge, c.x1, back]] }));
   }
-  const fenceMap = fenceTexture();
-  root.add(
-    walls.build((key) =>
-      key === 'fence'
-        ? new THREE.MeshStandardMaterial({ map: fenceMap, alphaTest: 0.5, side: THREE.DoubleSide, metalness: 0.6, roughness: 0.5 })
-        : wallMaterial(key),
-    ),
-  );
-  root.add(
-    floors.build(
-      (key) =>
-        new THREE.MeshStandardMaterial({
-          map: key === 'tile-a' ? tileTexture('#d8d4c8', '#3c5f66') : tileTexture('#5a4632', '#4a3a2a'),
-          roughness: 0.3,
-        }),
-      { cast: false },
-    ),
-  );
-  const rooms = roomAtlas();
-  root.add(windowParts.build((key) => windowMaterial(key, rooms), { cast: false }));
+  root.add(walls.build(wallMaterial));
+  root.add(floors.build(groundMaterial, { cast: false }));
+  const rooms = shared('rooms', roomAtlas);
+  root.add(windowParts.build((key) => shared(`window:${key}`, () => windowMaterial(key, rooms)), { cast: false }));
+  yield;
 
   // ---- props ------------------------------------------------------------
   const props = new MeshBatcher();
   for (const p of level.props) addProp(props, p);
-  const vanLogo = stencilTexture('KESTREL ELECTRIC', '#1d3c6e', '#d9dcd8');
-  root.add(props.build((key) => propMaterial(key, { vanLogo })));
+  const vanLogo = shared('van-logo', () => stencilTexture('KESTREL ELECTRIC', '#1d3c6e', '#d9dcd8'));
+  root.add(props.build((key) => shared(`prop:${key}`, () => propMaterial(key, { vanLogo }))));
   for (const p of level.props) {
-    if (p.kind === 'stall') shelters.push({ x0: p.pos.x - 1.3, x1: p.pos.x + 1.3, z0: p.pos.z - 0.65, z1: p.pos.z + 0.85, y: 2.0, drips: [] });
+    if (p.kind === 'stall') shelters.push(shelterW({ x0: p.pos.x - 1.3, x1: p.pos.x + 1.3, z0: p.pos.z - 0.65, z1: p.pos.z + 0.85, y: 2.0, drips: [] }));
   }
 
   // ---- street dressing: litter, posters, fire escapes, wires, drains ------
-  root.add(addDressing(level, shelters));
+  if (street) {
+    const local: Shelter[] = [];
+    root.add(addDressing(level, local, opts.seed + 7));
+    for (const s of local) shelters.push(shelterW(s));
+  }
+  yield;
 
   // ---- street lamps -------------------------------------------------------
   const lampBatch = new MeshBatcher();
-  const lampMat = new THREE.MeshStandardMaterial({ color: '#2a2d30', roughness: 0.45, metalness: 0.8 });
   const lamps: LampVisual[] = [];
-  const coneTex = coneTexture();
+  const coneTex = shared('lamp-cone', coneTexture);
   for (const l of level.lamps) {
     const arm = 1.8 * l.facing;
     // Pole on a plinth, curved arm, cobra-head housing.
-    lampBatch.add('pole', new THREE.CylinderGeometry(0.2, 0.24, 0.5, 12), placed(l.pos.x, l.pos.y + 0.25, l.pos.z));
-    lampBatch.add('pole', new THREE.CylinderGeometry(0.07, 0.12, 5.6, 12), placed(l.pos.x, l.pos.y + 2.8, l.pos.z));
+    lampBatch.add('lamp', new THREE.CylinderGeometry(0.2, 0.24, 0.5, 12), placed(l.pos.x, l.pos.y + 0.25, l.pos.z));
+    lampBatch.add('lamp', new THREE.CylinderGeometry(0.07, 0.12, 5.6, 12), placed(l.pos.x, l.pos.y + 2.8, l.pos.z));
     const curve = new THREE.QuadraticBezierCurve3(new THREE.Vector3(0, 5.5, 0), new THREE.Vector3(0, 6.35, 0), new THREE.Vector3(0, 6.05, -arm));
-    lampBatch.add('pole', new THREE.TubeGeometry(curve, 12, 0.05, 6), placed(l.pos.x, l.pos.y, l.pos.z));
+    lampBatch.add('lamp', new THREE.TubeGeometry(curve, 12, 0.05, 6), placed(l.pos.x, l.pos.y, l.pos.z));
     const housing = new THREE.SphereGeometry(0.3, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2).scale(0.9, 0.42, 1.5);
-    lampBatch.add('pole', housing, placed(l.pos.x, l.pos.y + 5.95, l.pos.z - arm));
-    const head = new THREE.Vector3(l.pos.x, l.pos.y + 5.9, l.pos.z - arm);
+    lampBatch.add('lamp', housing, placed(l.pos.x, l.pos.y + 5.95, l.pos.z - arm));
+    const headLocal = new THREE.Vector3(l.pos.x, l.pos.y + 5.9, l.pos.z - arm);
     const bulbMat = new THREE.MeshStandardMaterial({ color: '#222', emissive: BULB_ON, emissiveIntensity: 0 });
     const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.26, 12, 6, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2).scale(0.85, 0.25, 1.4), bulbMat);
-    bulb.position.copy(head);
+    bulb.position.copy(headLocal);
     root.add(bulb);
     const coneMat = new THREE.MeshBasicMaterial({
       color: '#ffcf8a',
@@ -321,43 +379,58 @@ export function buildWorld(level: LevelDef): WorldVisual {
       fog: false,
     });
     const cone = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 3.4, 5.7, 24, 1, true), coneMat);
-    cone.position.set(head.x, head.y - 2.85, head.z);
+    cone.position.set(headLocal.x, headLocal.y - 2.85, headLocal.z);
     cone.renderOrder = 10;
     root.add(cone);
-    let light: THREE.SpotLight | null = null;
-    if (l.state !== 'dead') {
-      light = new THREE.SpotLight('#ffbe72', 0, 34, 1.05, 0.75, 2);
-      light.position.copy(head);
-      light.target.position.set(head.x, 0, head.z - arm * 0.6);
-      root.add(light, light.target);
-    }
-    lamps.push({ def: l, light, bulb, cone, head, level: 0 });
-    glows.push({ pos: head.clone(), color: new THREE.Color('#ffb860'), level: 0, size: 1 });
-  }
-  root.add(lampBatch.build(() => lampMat));
-
-  // ---- sign glow lights (a fixed set so the light count never changes) -----
-  const signLights: THREE.PointLight[] = [];
-  for (const b of level.buildings) {
-    if (!b.sign) continue;
-    const pl = new THREE.PointLight(b.signColor ?? '#fff', 40, 18, 2);
-    const z = b.faces === 1 ? b.z0 - 1.2 : b.z1 + 1.2;
-    pl.position.set((b.x0 + b.x1) / 2, signHeight(b) - 0.3, z);
-    root.add(pl);
-    signLights.push(pl);
-    glows.push({
-      pos: new THREE.Vector3(pl.position.x, signHeight(b), b.faces === 1 ? b.z0 - 0.1 : b.z1 + 0.1),
-      color: new THREE.Color(b.signColor ?? '#fff'),
-      level: 1,
-      size: 1.6,
+    own.push(bulbMat, coneMat);
+    const glow: Glow = { pos: W(headLocal.x, headLocal.y, headLocal.z), color: new THREE.Color('#ffb860'), level: 0, size: 1 };
+    glows.push(glow);
+    lamps.push({
+      def: l,
+      bulb,
+      cone,
+      head: glow.pos.clone(),
+      target: W(headLocal.x, 0, headLocal.z - arm * 0.6),
+      level: 0,
+      glow,
     });
   }
-  // Laundromat ceiling light, dark until the breaker is thrown.
-  const interiorLight = new THREE.PointLight('#e8f4ff', 0, 16, 1.4);
-  interiorLight.position.set(-38, 3.6, 15);
-  root.add(interiorLight);
+  root.add(lampBatch.build(groundMaterial));
 
-  return { root, lamps, restorables, signLights, interiorLight, glows, shelters, puddles };
+  // ---- sign glows: the city lights the nearest few with a shared pool -----
+  const signs: SignSpot[] = [];
+  for (const b of level.buildings) {
+    if (!b.sign) continue;
+    const color = new THREE.Color(b.signColor ?? '#fff');
+    const glow: Glow = { pos: W((b.x0 + b.x1) / 2, signHeight(b), b.faces === 1 ? b.z0 - 0.1 : b.z1 + 0.1), color, level: 1, size: 1.6 };
+    glows.push(glow);
+    signs.push({ pos: W((b.x0 + b.x1) / 2, signHeight(b) - 0.3, b.faces === 1 ? b.z0 - 1.2 : b.z1 + 1.2), color, glow });
+  }
+  const lights: AreaLight[] = level.lights.map((def) => ({ def, pos: W(def.pos.x, def.pos.y, def.pos.z), level: 0 }));
+
+  return {
+    id: level.id,
+    root,
+    lamps,
+    restorables,
+    signs,
+    lights,
+    glows,
+    shelters,
+    puddles,
+    dispose() {
+      root.removeFromParent();
+      root.traverse((o) => {
+        if ((o as THREE.Mesh).isMesh) (o as THREE.Mesh).geometry.dispose();
+      });
+      for (const m of own) {
+        for (const t of [(m as THREE.MeshStandardMaterial).map, (m as THREE.MeshStandardMaterial).alphaMap, (m as THREE.MeshStandardMaterial).normalMap]) {
+          if (t && !isShared(t)) t.dispose();
+        }
+        m.dispose();
+      }
+    },
+  };
 }
 
 function windowMaterial(key: string, rooms: THREE.Texture): THREE.Material {
@@ -393,7 +466,7 @@ function signHeight(b: BuildingDef): number {
  * Street face of a building: masonry with real window openings, each with a recessed frame,
  * glass that reflects the street, and a room behind it (lit or dark), plus shopfront and sign.
  */
-function facade(b: BuildingDef, restorables: WorldVisual['restorables'], parts: MeshBatcher): THREE.Group {
+function facade(b: BuildingDef, restorables: StreetVisual['restorables'], parts: MeshBatcher, own: THREE.Material[], detail: number): THREE.Group {
   const g = new THREE.Group();
   const width = b.x1 - b.x0;
   const zFace = b.faces === 1 ? b.z0 - 0.02 : b.z1 + 0.02;
@@ -407,7 +480,8 @@ function facade(b: BuildingDef, restorables: WorldVisual['restorables'], parts: 
     height,
     shopfront: b.interior ? 0 : 4.2,
     seed,
-    lit: b.id === 'hotel' ? 0.3 : 0.16,
+    lit: b.lit ?? 0.16,
+    maxPpm: detail,
   });
   const mat = new THREE.MeshStandardMaterial({
     map: tex.map,
@@ -417,6 +491,7 @@ function facade(b: BuildingDef, restorables: WorldVisual['restorables'], parts: 
     normalScale: new THREE.Vector2(1.4, 1.4),
     roughness: 0.75,
   });
+  own.push(mat);
   const plane = new THREE.Mesh(new THREE.PlaneGeometry(width, height), mat);
   plane.position.set((b.x0 + b.x1) / 2, bottom + height / 2, zFace);
   plane.rotation.y = rot;
@@ -429,7 +504,8 @@ function facade(b: BuildingDef, restorables: WorldVisual['restorables'], parts: 
   if (b.interior) {
     // Shop window strip beside the door, with a glow that comes on with the power.
     const glassMat = new THREE.MeshStandardMaterial({ color: '#0c1116', roughness: 0.04, metalness: 0.85, emissive: '#bfe6ff', emissiveIntensity: 0 });
-    if (b.id === 'laundromat') restorables.push({ mat: glassMat, on: 0.35 });
+    own.push(glassMat);
+    if (b.id === 'laundromat') restorables.push({ mat: glassMat, on: 0.35, flag: 'lightsRestored' });
     const door = b.interior.doors.find((d) => d.wall === 'front');
     const spans = door ? [[b.x0 + 0.8, door.x0 - 0.6], [door.x1 + 0.6, b.x1 - 0.8]] : [[b.x0 + 0.8, b.x1 - 0.8]];
     for (const [a, c] of spans) {
@@ -446,11 +522,12 @@ function facade(b: BuildingDef, restorables: WorldVisual['restorables'], parts: 
     const h = 0.9;
     const w = Math.min(width - 2, h * aspect);
     // A dark backing box, then the neon face slightly in front of it.
-    const back = new THREE.Mesh(new THREE.BoxGeometry(w + 0.3, w / aspect + 0.25, 0.14), new THREE.MeshStandardMaterial({ color: '#141416', roughness: 0.4, metalness: 0.6 }));
+    const back = new THREE.Mesh(new THREE.BoxGeometry(w + 0.3, w / aspect + 0.25, 0.14), groundMaterial('sign-back'));
     back.position.set((b.x0 + b.x1) / 2, signHeight(b), b.faces === 1 ? b.z0 - 0.09 : b.z1 + 0.09);
     back.rotation.y = rot;
     g.add(back);
     const signMat = new THREE.MeshBasicMaterial({ map: st, transparent: true, color: new THREE.Color(3, 3, 3), depthWrite: false });
+    own.push(signMat);
     const sign = new THREE.Mesh(new THREE.PlaneGeometry(w, w / aspect), signMat);
     sign.position.set((b.x0 + b.x1) / 2, signHeight(b), b.faces === 1 ? b.z0 - 0.17 : b.z1 + 0.17);
     sign.rotation.y = rot;
@@ -507,34 +584,3 @@ function addWindows(windows: WindowRect[], width: number, height: number, planeM
   void height;
 }
 
-/** Updates lamp brightness for flicker and power state. Call once per frame. */
-export function updateLamps(w: WorldVisual, time: number, restored: boolean, dt: number): void {
-  w.lamps.forEach((l, i) => {
-    let target = 0;
-    switch (l.def.state) {
-      case 'on':
-        target = 1;
-        break;
-      case 'restored':
-        target = restored ? 1 : 0;
-        break;
-      case 'flicker': {
-        const n = Math.sin(time * 13.1 + l.def.pos.x) * Math.sin(time * 4.7 + l.def.pos.z * 3) + Math.sin(time * 31.7);
-        target = restored ? 1 : n > 0.35 ? 0.9 : n > -0.5 ? 0.25 : 0.02;
-        break;
-      }
-      case 'dead':
-        target = 0;
-    }
-    // Restored lamps warm up slowly like sodium bulbs; flicker is instant.
-    const rate = l.def.state === 'flicker' && !restored ? 60 : 1.2;
-    l.level += (target - l.level) * Math.min(1, dt * rate);
-    if (l.light) l.light.intensity = LAMP_CANDELA * l.level;
-    (l.bulb.material as THREE.MeshStandardMaterial).emissiveIntensity = 9 * l.level;
-    (l.cone.material as THREE.MeshBasicMaterial).opacity = 0.045 * l.level;
-    w.glows[i]!.level = l.level;
-  });
-  for (const r of w.restorables) r.mat.emissiveIntensity += ((restored ? r.on : 0) - r.mat.emissiveIntensity) * Math.min(1, dt * 1.5);
-  const want = restored ? 22 : 0;
-  w.interiorLight.intensity += (want - w.interiorLight.intensity) * Math.min(1, dt * 1.5);
-}

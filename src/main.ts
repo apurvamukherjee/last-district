@@ -2,7 +2,7 @@ import { render, h } from 'preact';
 import type { GameEvent } from './core/events';
 import { FixedStepLoop, STEP } from './core/loop';
 import { FIRST_NIGHT } from './content/firstNight';
-import { KETTLE_ROW } from './content/kettleRow';
+import { getDistrictWorld } from './sim/world';
 import { weapon } from './content/weapons';
 import { initRapier, RapierPhysicsWorld } from './physics/rapierWorld';
 import { Audio } from './audio/audio';
@@ -45,7 +45,7 @@ let lineId = 0;
 let hitId = 0;
 
 function newGame(): Game {
-  const g = new Game(KETTLE_ROW, FIRST_NIGHT, new RapierPhysicsWorld(), {
+  const g = new Game(getDistrictWorld(), FIRST_NIGHT, new RapierPhysicsWorld(), {
     difficulty: DIFFICULTY[settings.value.difficulty],
     onCheckpoint: (s) => {
       void store.write('checkpoint', s).then(() => (hasSave.value = true));

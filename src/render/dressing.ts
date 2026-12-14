@@ -11,10 +11,14 @@ import type { Shelter } from './world';
  * fire escapes, drainpipes, overhead wires, manholes, drains, parking meters, trash cans and
  * shop awnings. Purely visual: none of it collides, so it sits where it can't block paths.
  */
-export function addDressing(level: LevelDef, shelters: Shelter[]): THREE.Group {
+export function addDressing(level: LevelDef, shelters: Shelter[], seed = 2024): THREE.Group {
   const root = new THREE.Group();
   root.name = 'dressing';
-  const rand = mulberry32(2024);
+  const rand = mulberry32(seed);
+  // Streets run along local x; dressing stays clear of the junction mouths.
+  const half = level.span / 2;
+  const scale = level.span / 156;
+  const along = (margin: number) => -(half - margin) + rand() * 2 * (half - margin);
   const batch = new MeshBatcher();
   const put = (key: string, geo: THREE.BufferGeometry, x: number, y: number, z: number, rx = 0, ry = 0, rz = 0, s = 1) => {
     const m = new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz)), new THREE.Vector3(s, s, s));
@@ -26,9 +30,9 @@ export function addDressing(level: LevelDef, shelters: Shelter[]): THREE.Group {
     level.props.some((p) => Math.abs(p.pos.x - x) < 2.6 && Math.abs(p.pos.z - z) < 1.4) || level.lamps.some((l) => Math.abs(l.pos.x - x) < 0.6 && Math.abs(l.pos.z - z) < 0.6);
 
   // ---- litter: wet newspapers and flyers, cans, cigarette packs -------------------------
-  for (let i = 0; i < 140; i++) {
+  for (let i = 0; i < 140 * scale; i++) {
     const gutter = rand() < 0.55;
-    const x = -68 + rand() * 136;
+    const x = along(10);
     const side = rand() < 0.5 ? 1 : -1;
     const z = gutter ? side * (4.55 + rand() * 0.35) : side * (5.3 + rand() * 2.6);
     const y = gutter ? 0.012 : SIDEWALK_HEIGHT + 0.006;
@@ -42,16 +46,19 @@ export function addDressing(level: LevelDef, shelters: Shelter[]): THREE.Group {
     geo.computeVertexNormals();
     put('paper', geo, x, y, z, 0, rand() * Math.PI * 2);
   }
-  // Same sheets plastered to the back lane.
-  for (let i = 0; i < 30; i++) {
-    const geo = new THREE.PlaneGeometry(0.4, 0.5).rotateX(-Math.PI / 2);
-    const sheet = Math.floor(rand() * 4);
-    const uv = geo.getAttribute('uv') as THREE.BufferAttribute;
-    for (let k = 0; k < uv.count; k++) uv.setX(k, (sheet + uv.getX(k)) / 4);
-    put('paper', geo, -40 + rand() * 70, 0.012, 22.5 + rand() * 7, 0, rand() * 6.28);
+  // Same sheets plastered to the back lanes.
+  for (const lane of level.lanes) {
+    const n = Math.round(((lane.x1 - lane.x0) * (lane.z1 - lane.z0)) / 20);
+    for (let i = 0; i < n; i++) {
+      const geo = new THREE.PlaneGeometry(0.4, 0.5).rotateX(-Math.PI / 2);
+      const sheet = Math.floor(rand() * 4);
+      const uv = geo.getAttribute('uv') as THREE.BufferAttribute;
+      for (let k = 0; k < uv.count; k++) uv.setX(k, (sheet + uv.getX(k)) / 4);
+      put('paper', geo, lane.x0 + 0.5 + rand() * (lane.x1 - lane.x0 - 1), 0.012, lane.z0 + 0.5 + rand() * (lane.z1 - lane.z0 - 1), 0, rand() * 6.28);
+    }
   }
-  for (let i = 0; i < 40; i++) {
-    const x = -68 + rand() * 136;
+  for (let i = 0; i < 40 * scale; i++) {
+    const x = along(10);
     const z = (rand() < 0.5 ? 1 : -1) * (4.5 + rand() * 0.5);
     put(rand() < 0.5 ? 'can-red' : 'can-silver', new THREE.CylinderGeometry(0.033, 0.033, 0.12, 10), x, 0.035, z, Math.PI / 2, rand() * 6.28, 0);
   }
@@ -72,16 +79,7 @@ export function addDressing(level: LevelDef, shelters: Shelter[]): THREE.Group {
     geo.computeVertexNormals();
     put(rand() < 0.75 ? 'bag-black' : 'bag-green', geo, x, y + 0.16 * s, z, 0, rand() * 6.28, (rand() - 0.5) * 0.4, s);
   };
-  const piles: [number, number, number][] = [
-    [-57, SIDEWALK_HEIGHT, 7.6],
-    [-19.5, SIDEWALK_HEIGHT, -7.7],
-    [1, SIDEWALK_HEIGHT, 7.7],
-    [37, SIDEWALK_HEIGHT, -7.6],
-    [6, 0, 16],
-    [-22, 0, 27.6],
-    [26, 0, 22.4],
-  ];
-  for (const [px, py, pz] of piles) {
+  for (const { x: px, y: py, z: pz } of level.piles) {
     const n = 3 + Math.floor(rand() * 4);
     for (let k = 0; k < n; k++) bag(px + (rand() - 0.5) * 1.6, py + (k > 3 ? 0.3 : 0), pz + (rand() - 0.5) * 0.5, 0.8 + rand() * 0.5);
     // A soggy cardboard box beside each pile.
@@ -89,7 +87,7 @@ export function addDressing(level: LevelDef, shelters: Shelter[]): THREE.Group {
   }
 
   // ---- street furniture: parking meters, trash cans, a bench ---------------------------
-  for (let x = -64; x < 64; x += 6.5) {
+  for (let x = -half + 14; x < half - 14; x += 6.5) {
     for (const side of [1, -1]) {
       const z = side * 5.45;
       if (blocked(x, z) || rand() < 0.3) continue;
@@ -98,17 +96,25 @@ export function addDressing(level: LevelDef, shelters: Shelter[]): THREE.Group {
       put('meter-glass', box(0.1, 0.08, 0.125), x, SIDEWALK_HEIGHT + 1.28, z);
     }
   }
-  for (const [x, z] of [[-55, 5.6], [-29, -5.6], [-8.5, 5.6], [17, -5.6], [44, 5.6]] as const) {
+  const bins: [number, number][] = [];
+  for (let x = -half + 23, k = 0; x < half - 20; x += 22 + rand() * 10, k++) {
+    const z = k % 2 ? -5.6 : 5.6;
+    if (!blocked(x, z)) bins.push([x, z]);
+  }
+  for (const [x, z] of bins) {
     put('bin', new THREE.CylinderGeometry(0.28, 0.25, 0.9, 16, 1, true), x, SIDEWALK_HEIGHT + 0.45, z);
     put('bin', new THREE.CylinderGeometry(0.3, 0.3, 0.06, 16), x, SIDEWALK_HEIGHT + 0.93, z);
     put('bin-inside', new THREE.CircleGeometry(0.26, 16).rotateX(-Math.PI / 2), x, SIDEWALK_HEIGHT + 0.6, z);
   }
 
   // ---- manholes and storm drains ------------------------------------------------------
-  for (const [x, z] of [[-48, 1.6], [-18, -1.8], [10, 2.2], [40, -1.5], [-5, 26]] as const) {
+  const holes: [number, number][] = [];
+  for (let x = -half + 30; x < half - 20; x += 26 + rand() * 10) holes.push([x, (rand() - 0.5) * 4.4]);
+  for (const lane of level.lanes) if (lane.x1 - lane.x0 > 8) holes.push([(lane.x0 + lane.x1) / 2, (lane.z0 + lane.z1) / 2]);
+  for (const [x, z] of holes) {
     put('manhole', new THREE.CircleGeometry(0.42, 24).rotateX(-Math.PI / 2), x, 0.007, z);
   }
-  for (let x = -60; x < 64; x += 18) {
+  for (let x = -half + 18; x < half - 14; x += 18) {
     for (const side of [1, -1]) put('grate', box(0.9, 0.02, 0.35), x + side * 3, 0.006, side * 4.78);
   }
 
@@ -133,7 +139,11 @@ export function addDressing(level: LevelDef, shelters: Shelter[]): THREE.Group {
     if (p.kind !== 'pillar') continue;
     poster(p.pos.x, 1.7, p.pos.z + 0.235, 0, Math.floor(rand() * 4), 0.6);
   }
-  for (let x = -40; x < 30; x += 5 + rand() * 6) poster(x, 1.6, 29.97, Math.PI, Math.floor(rand() * 4));
+  for (const lane of level.lanes) {
+    if (lane.x1 - lane.x0 < 8) continue;
+    const far = lane.z1 > 0 ? lane.z1 - 0.03 : lane.z0 + 0.03;
+    for (let x = lane.x0 + 6; x < lane.x1 - 4; x += 5 + rand() * 6) poster(x, 1.6, far, lane.z1 > 0 ? Math.PI : 0, Math.floor(rand() * 4));
+  }
 
   // ---- drainpipes down each building, with a shoe at the bottom ------------------------
   for (const b of level.buildings) {
@@ -146,9 +156,8 @@ export function addDressing(level: LevelDef, shelters: Shelter[]): THREE.Group {
   }
 
   // ---- fire escapes on the tall residential blocks -------------------------------------
-  for (const id of ['apartments', 'tenement', 'eastblock', 'westblock']) {
-    const b = level.buildings.find((d) => d.id === id);
-    if (!b) continue;
+  for (const b of level.buildings) {
+    if (!['apartments', 'tenement', 'eastblock', 'westblock'].includes(b.id) && (b.h < 12 || b.sign || b.interior)) continue;
     const dir = b.faces === 1 ? -1 : 1;
     const zFace = b.faces === 1 ? b.z0 : b.z1;
     const width = b.x1 - b.x0;
@@ -187,9 +196,9 @@ export function addDressing(level: LevelDef, shelters: Shelter[]): THREE.Group {
   }
 
   // ---- awnings over the diner and hardware store, which shed water off their edge ------
-  for (const [id, color] of [['diner', 'awning-a'], ['hardware', 'awning-b'], ['video', 'awning-c']] as const) {
-    const b = level.buildings.find((d) => d.id === id);
-    if (!b) continue;
+  for (const b of level.buildings) {
+    if (!b.awning) continue;
+    const color = `awning-${b.awning}`;
     const dir = b.faces === 1 ? -1 : 1;
     const zFace = b.faces === 1 ? b.z0 : b.z1;
     const w = b.x1 - b.x0 - 1.2;
@@ -217,18 +226,37 @@ export function addDressing(level: LevelDef, shelters: Shelter[]): THREE.Group {
     const curve = new THREE.QuadraticBezierCurve3(a, mid, b);
     put('wire', new THREE.TubeGeometry(curve, 24, 0.012, 4), 0, 0, 0);
   };
-  for (let x = -62; x < 64; x += 11 + rand() * 7) {
+  for (let x = -half + 14; x < half - 14; x += 11 + rand() * 7) {
     const y = 7.5 + rand() * 1.5;
     wire(new THREE.Vector3(x, y, -8.1), new THREE.Vector3(x + (rand() - 0.5) * 6, y + (rand() - 0.5), 7.9), 0.8 + rand() * 0.6);
     if (rand() < 0.5) wire(new THREE.Vector3(x + 0.3, y + 0.4, -8.1), new THREE.Vector3(x + 2 + (rand() - 0.5) * 6, y + 0.2, 7.9), 1 + rand() * 0.5);
   }
-  for (let x = -44; x < 32; x += 9 + rand() * 6) wire(new THREE.Vector3(x, 6.5, 22.1), new THREE.Vector3(x + 1, 6.2, 29.9), 0.6);
+  for (const lane of level.lanes) {
+    if (lane.x1 - lane.x0 < 8) continue;
+    for (let x = lane.x0 + 2; x < lane.x1 - 2; x += 9 + rand() * 6) wire(new THREE.Vector3(x, 6.5, lane.z0 + 0.1), new THREE.Vector3(x + 1, 6.2, lane.z1 - 0.1), 0.6);
+  }
 
-  const posters = posterAtlas();
-  const litter = litterAtlas();
-  const manhole = manholeTexture();
+  const posters = (atlas.posters ??= posterAtlas());
+  const litter = (atlas.litter ??= litterAtlas());
+  const manhole = (atlas.manhole ??= manholeTexture());
   root.add(
-    batch.build((key) => {
+    batch.build((key) => dressingMaterial(key, posters, litter, manhole)),
+  );
+  return root;
+}
+
+const materials = new Map<string, THREE.Material>();
+const atlas: { posters?: THREE.Texture; litter?: THREE.Texture; manhole?: THREE.Texture } = {};
+
+/** Shared across streets so every street reuses the same compiled materials. */
+function dressingMaterial(key: string, posters: THREE.Texture, litter: THREE.Texture, manhole: THREE.Texture): THREE.Material {
+  let m = materials.get(key);
+  if (!m) materials.set(key, (m = makeMaterial(key, posters, litter, manhole)));
+  return m;
+}
+
+function makeMaterial(key: string, posters: THREE.Texture, litter: THREE.Texture, manhole: THREE.Texture): THREE.Material {
+  {
       switch (key) {
         case 'paper':
           return new THREE.MeshStandardMaterial({ map: litter, roughness: 0.55, side: THREE.DoubleSide });
@@ -268,14 +296,14 @@ export function addDressing(level: LevelDef, shelters: Shelter[]): THREE.Group {
           return new THREE.MeshStandardMaterial({ map: stripes('#1f3f2a', '#c8b88a'), roughness: 0.6, side: THREE.DoubleSide });
         case 'awning-c':
           return new THREE.MeshStandardMaterial({ map: stripes('#232a55', '#9aa0c0'), roughness: 0.6, side: THREE.DoubleSide });
+        case 'awning-d':
+          return new THREE.MeshStandardMaterial({ map: stripes('#5a3a1a', '#d0b890'), roughness: 0.6, side: THREE.DoubleSide });
         case 'wire':
           return new THREE.MeshStandardMaterial({ color: '#0a0a0a', roughness: 0.6 });
         default:
           return new THREE.MeshStandardMaterial({ color: '#555' });
       }
-    }),
-  );
-  return root;
+  }
 }
 
 function stripes(a: string, b: string): THREE.Texture {

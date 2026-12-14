@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu';
-import { SIDEWALK_HEIGHT } from '../sim/levelPhysics';
+import type { GroundMap } from '../sim/world';
 import { reflectionTexture } from './textures';
 import type { Glow } from './world';
 
@@ -8,6 +8,9 @@ import type { Glow } from './world';
  * pass would cost a second render of the scene; instead each light gets one soft streak on
  * the ground that starts under it and runs toward the camera, which is what the eye expects.
  */
+/** Most streaks drawn at once; only lights within 60 m of the camera get one. */
+const CAPACITY = 160;
+
 export class WetReflections {
   readonly mesh: THREE.InstancedMesh;
   private m = new THREE.Matrix4();
@@ -17,7 +20,10 @@ export class WetReflections {
   private c = new THREE.Color();
   private up = new THREE.Vector3(0, 1, 0);
 
-  constructor(private readonly glows: Glow[]) {
+  constructor(
+    private readonly glows: Glow[],
+    private readonly ground: GroundMap,
+  ) {
     // Bright end at local z = 0 (under the light), tail running to +z.
     const geo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2).translate(0, 0, 0.42);
     const mat = new THREE.MeshBasicMaterial({
@@ -30,7 +36,7 @@ export class WetReflections {
       polygonOffsetFactor: -2,
       polygonOffsetUnits: -2,
     });
-    this.mesh = new THREE.InstancedMesh(geo, mat, Math.max(1, glows.length));
+    this.mesh = new THREE.InstancedMesh(geo, mat, CAPACITY);
     this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.mesh.setColorAt(0, new THREE.Color(0, 0, 0));
     this.mesh.frustumCulled = false;
@@ -42,8 +48,8 @@ export class WetReflections {
     let n = 0;
     for (const g of this.glows) {
       if (g.level < 0.02) continue;
-      const az = Math.abs(g.pos.z);
-      const ground = az > 5.04 && az < 8 ? SIDEWALK_HEIGHT : 0;
+      if (n === CAPACITY) break;
+      const ground = this.ground.heightAt(g.pos.x, g.pos.z);
       const dx = cam.x - g.pos.x;
       const dz = cam.z - g.pos.z;
       const dist = Math.hypot(dx, dz);

@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu';
-import { SIDEWALK_HEIGHT } from '../sim/levelPhysics';
+import type { GroundMap } from '../sim/world';
 import { ringTexture, softDotTexture, streakTexture } from './textures';
 import type { Glow, Puddle, Shelter } from './world';
 
@@ -67,7 +67,8 @@ export class Rain {
   }
 
   /** Tells the rain where roofs, puddles and lights are. */
-  setWorld(shelters: Shelter[], puddles: Puddle[], glows: Glow[]): void {
+  setWorld(shelters: Shelter[], puddles: Puddle[], glows: Glow[], ground: GroundMap): void {
+    groundMap = ground;
     this.shelters = shelters;
     this.puddles = puddles;
     this.glows = glows;
@@ -294,9 +295,10 @@ export class Rain {
 }
 
 /** Ground height at a point: the raised sidewalks, otherwise street level. */
+let groundMap: GroundMap | null = null;
+
 function groundAt(x: number, z: number): number {
-  const az = Math.abs(z);
-  return az > 5.04 && az < 8 && Math.abs(x) < 78 ? SIDEWALK_HEIGHT : 0;
+  return groundMap ? groundMap.heightAt(x, z) : 0;
 }
 
 function additive(map: THREE.Texture, vertexColors = true): THREE.MeshBasicMaterial {

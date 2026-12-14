@@ -1,12 +1,12 @@
 import { FIRST_NIGHT } from '../src/content/firstNight';
-import { KETTLE_ROW } from '../src/content/kettleRow';
+import { getDistrictWorld } from '../src/sim/world';
 import { initRapier, RapierPhysicsWorld } from '../src/physics/rapierWorld';
 import { Game, type GameOptions } from '../src/sim/game';
 import { NO_ACTIONS, type Actions } from '../src/sim/types';
 
 export async function newGame(opts: GameOptions = {}): Promise<Game> {
   await initRapier();
-  const g = new Game(KETTLE_ROW, FIRST_NIGHT, new RapierPhysicsWorld(), opts);
+  const g = new Game(getDistrictWorld(), FIRST_NIGHT, new RapierPhysicsWorld(), opts);
   g.start();
   return g;
 }

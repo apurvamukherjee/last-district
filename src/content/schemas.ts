@@ -47,6 +47,10 @@ export const BuildingSchema = Box.extend({
   faces: z.union([z.literal(1), z.literal(-1)]),
   sign: z.string().optional(),
   signColor: z.string().optional(),
+  /** Striped canvas awning over the shopfront, by colour scheme. */
+  awning: z.enum(['a', 'b', 'c', 'd']).optional(),
+  /** Share of upper windows lit at night. */
+  lit: z.number().min(0).max(1).optional(),
   /** Hollow ground floor the player can enter; door openings are x ranges on the given wall. */
   interior: z
     .object({
@@ -88,8 +92,12 @@ export const LampSchema = z.object({
   pos: vec3,
   /** Which way the arm reaches over the road (+1 north to south, -1 south to north). */
   facing: z.union([z.literal(1), z.literal(-1)]),
-  /** 'on' from the start, 'dead' for the whole mission, 'restored' once power is back. */
+  /** 'on' from the start, 'dead' for good, 'restored' once its power flag is set, 'flicker' until then. */
   state: z.enum(['on', 'dead', 'restored', 'flicker']),
+  /** Flag that powers a 'restored' or 'flicker' lamp. */
+  flag: z.string().default('lightsRestored'),
+  /** World position of the lamp head, filled in when the street is placed in the district. */
+  head: vec3.optional(),
 });
 export type LampDef = z.infer<typeof LampSchema>;
 
@@ -117,9 +125,31 @@ export const SpawnSchema = z.object({
   outfit: z.string(),
 });
 
+const Rect = z.object({ x0: z.number(), x1: z.number(), z0: z.number(), z1: z.number() });
+export type RectDef = z.infer<typeof Rect>;
+
+export const LightSchema = z.object({
+  id: z.string(),
+  pos: vec3,
+  color: z.string(),
+  intensity: z.number().positive(),
+  range: z.number().positive(),
+  /** On only once this flag is set; always on when absent. */
+  flag: z.string().optional(),
+  /** Area the light makes visible to enemies. */
+  area: Rect.optional(),
+});
+export type LightDef = z.infer<typeof LightSchema>;
+
 export const LevelSchema = z.object({
   id: z.string(),
   name: z.string(),
+  /** A street runs along X between two junctions; a junction is the 16 m crossing between streets. */
+  kind: z.enum(['street', 'junction']).default('street'),
+  /** Length of the street between junctions (sidewalk end to sidewalk end). */
+  span: z.number().positive().default(156),
+  /** Junction arms closed by a barricade: +x, -x, +z, -z. */
+  closed: z.array(z.enum(['px', 'nx', 'pz', 'nz'])).default([]),
   bounds: z.object({ x0: z.number(), x1: z.number(), z0: z.number(), z1: z.number() }),
   playerStart: vec3,
   playerStartYaw: z.number(),
@@ -135,7 +165,15 @@ export const LevelSchema = z.object({
   /** Hand-placed navigation points; links between them are found at load time with ray checks. */
   nav: z.array(vec3),
   /** Named areas the mission can test the player against. */
-  zones: z.array(z.object({ id: z.string(), x0: z.number(), x1: z.number(), z0: z.number(), z1: z.number() })),
+  zones: z.array(Rect.extend({ id: z.string() })),
+  /** Back lanes and yards, for puddles, litter and wires. */
+  lanes: z.array(Rect).default([]),
+  /** Roofed areas (market canopy) at height y, drawn as a slab that drips along its open edges. */
+  canopies: z.array(Rect.extend({ y: z.number() })).default([]),
+  /** Where trash bags pile up; picked at random when empty. */
+  piles: z.array(vec3).default([]),
+  /** Interior and work lights. */
+  lights: z.array(LightSchema).default([]),
 });
 export type LevelDef = z.infer<typeof LevelSchema>;
 export type LevelInput = z.input<typeof LevelSchema>;

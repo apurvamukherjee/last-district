@@ -17,10 +17,11 @@ import { weapon } from '../content/weapons';
 import type { PhysicsWorld } from '../physics/PhysicsWorld';
 import { buildCoverPoints, type CoverPoint } from './cover';
 import { createEnemy, damageEnemy, updateEnemy } from './enemies';
-import { buildLevelPhysics } from './levelPhysics';
+import { buildPhysics } from './levelPhysics';
 import { lightLevel } from './lighting';
 import { MissionRunner, type MissionHost } from './mission';
 import { NavGraph } from './nav';
+import type { GameWorld } from './world';
 import {
   JUMP_COST,
   MAX_HEALTH,
@@ -85,8 +86,10 @@ export class Game implements MissionHost {
   lastCheckpoint: Snapshot | null = null;
   private onCheckpoint?: (s: Snapshot) => void;
 
+  readonly level: LevelDef;
+
   constructor(
-    readonly level: LevelDef,
+    readonly world: GameWorld,
     missionDef: MissionDef,
     readonly physics: PhysicsWorld,
     opts: GameOptions = {},
@@ -94,7 +97,9 @@ export class Game implements MissionHost {
     this.rand = mulberry32(opts.seed ?? 1994);
     this.difficulty = opts.difficulty ?? 1;
     this.onCheckpoint = opts.onCheckpoint;
-    buildLevelPhysics(level, physics);
+    this.level = world.level;
+    const level = world.level;
+    buildPhysics(world.boxes, physics);
     // Static colliders enter the query structures on the first step.
     physics.step(1 / 60);
     this.nav = NavGraph.build(level.nav, physics);
@@ -496,7 +501,7 @@ export class Game implements MissionHost {
   }
 
   lightAt(pos: Vec3): number {
-    return lightLevel(this.level, this.flags.has('lightsRestored'), pos);
+    return lightLevel(this.level, this.flags, pos);
   }
 
   // ---- mission host -----------------------------------------------------

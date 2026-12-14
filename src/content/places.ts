@@ -1,0 +1,147 @@
+import type { Place } from './streets';
+
+/**
+ * Hand-placed buildings, yards and story objects for the generated streets, each in its street's
+ * own frame (road along local X, local +Z is the street's left-hand side when facing +X).
+ */
+const p = (x: number, y: number, z: number) => ({ x, y, z });
+
+export const PLACES: Record<string, Place> = {
+  // Gaslight Avenue, south block: Ostrowski's garage, where the generator fuel is kept.
+  'gaslight-s': {
+    buildings: [
+      {
+        id: 'garage',
+        x0: -14,
+        x1: 4,
+        z0: 8,
+        z1: 24,
+        h: 7,
+        style: 'concrete',
+        faces: 1,
+        sign: 'OSTROWSKI AUTO',
+        signColor: '#ffb347',
+        interior: { floorHeight: 4.5, doors: [{ wall: 'front', x0: -11, x1: -5 }] },
+      },
+    ],
+    props: [
+      { id: 'garage-car', kind: 'sedan', pos: p(-2, 0, 15), rotY: Math.PI / 2 + 0.1, color: '#4a3b2a', cover: true },
+      { id: 'garage-bench', kind: 'counter', pos: p(-11, 0, 21.6), cover: true },
+      { id: 'garage-shelf', kind: 'shelf', pos: p(3.4, 0, 18), rotY: Math.PI / 2 },
+    ],
+    nav: [p(-8, 0, 10.5), p(-8, 0, 15), p(-8, 0, 19.5)],
+    zones: [{ id: 'garage', x0: -14, x1: 4, z0: 8, z1: 24 }],
+  },
+
+  // Harrow Street: the Kessler Arms, where Tomas rents a ground-floor flat.
+  'harrow-c': {
+    buildings: [
+      {
+        id: 'kessler',
+        x0: -22,
+        x1: 2,
+        z0: -26,
+        z1: -8,
+        h: 15,
+        style: 'redbrick',
+        faces: -1,
+        lit: 0.12,
+        interior: { floorHeight: 3.6, doors: [{ wall: 'front', x0: -12, x1: -10.2 }] },
+      },
+    ],
+    props: [
+      { id: 'tomas-shelf', kind: 'shelf', pos: p(-21.4, 0, -17), rotY: Math.PI / 2 },
+      { id: 'tomas-table', kind: 'counter', pos: p(-6, 0, -20.5), cover: true },
+    ],
+    nav: [p(-11, 0, -10), p(-11, 0, -15), p(-6, 0, -16), p(-16, 0, -20)],
+    zones: [{ id: 'tomas-flat', x0: -22, x1: 2, z0: -26, z1: -8 }],
+  },
+
+  // Mercer Avenue: the closed Kettle Row metro entrance in a small plaza.
+  'mercer-n': {
+    clear: [{ side: 1, x0: -9, x1: 9 }],
+    walls: [
+      { id: 'plaza-w', x0: -9.4, x1: -9, z0: 8, z1: 24, h: 6, style: 'brick' },
+      { id: 'plaza-e', x0: 9, x1: 9.4, z0: 8, z1: 24, h: 6, style: 'brick' },
+      { id: 'plaza-back', x0: -9.4, x1: 9.4, z0: 24, z1: 24.6, h: 6, style: 'brick' },
+    ],
+    lanes: [{ x0: -9, x1: 9, z0: 8, z1: 24 }],
+    nav: [p(0, 0, 10), p(-5, 0, 16), p(5, 0, 16)],
+    zones: [{ id: 'metro-plaza', x0: -9, x1: 9, z0: 8, z1: 24 }],
+  },
+
+  // Tanner Street, east: the Kestrel Security depot, fenced and lit by its own generator.
+  'tanner-e': {
+    clear: [{ side: 1, x0: -36, x1: 20 }],
+    buildings: [{ id: 'depot-office', x0: -32, x1: -20, z0: 22, z1: 33, h: 4.5, style: 'concrete', faces: 1, sign: 'KESTREL SECURITY', signColor: '#9ad0ff', lit: 0.6 }],
+    walls: [
+      { id: 'depot-front-w', x0: -36, x1: -6, z0: 8.3, z1: 8.6, h: 3.2, style: 'fence' },
+      { id: 'depot-front-e', x0: 2, x1: 20, z0: 8.3, z1: 8.6, h: 3.2, style: 'fence' },
+      { id: 'depot-side-w', x0: -36.3, x1: -36, z0: 8.3, z1: 34, h: 3.2, style: 'fence' },
+      { id: 'depot-side-e', x0: 20, x1: 20.3, z0: 8.3, z1: 34, h: 3.2, style: 'fence' },
+      { id: 'depot-back', x0: -36.3, x1: 20.3, z0: 34, z1: 34.6, h: 5, style: 'brick' },
+    ],
+    props: [
+      { id: 'kestrel-van-1', kind: 'van', pos: p(-12, 0, 18), rotY: Math.PI / 2, color: '#d9dcd8', cover: true },
+      { id: 'kestrel-van-2', kind: 'van', pos: p(-4, 0, 26), rotY: 0.1, color: '#d9dcd8', cover: true },
+      { id: 'kestrel-van-3', kind: 'van', pos: p(10, 0, 20), rotY: Math.PI / 2 - 0.05, color: '#d9dcd8', cover: true },
+      { id: 'depot-crates-1', kind: 'crates', pos: p(14, 0, 30), cover: true },
+      { id: 'depot-crates-2', kind: 'crates', pos: p(-16, 0, 30), rotY: 0.4, cover: true },
+      { id: 'depot-dump', kind: 'dumpster', pos: p(2, 0, 32.4), color: '#2f3b52', cover: true },
+    ],
+    lanes: [{ x0: -36, x1: 20, z0: 8.6, z1: 34 }],
+    lights: [
+      { id: 'depot-flood-1', pos: p(-26, 6, 12), color: '#dfe8ff', intensity: 60, range: 30, area: { x0: -36, x1: -8, z0: 8, z1: 34 } },
+      { id: 'depot-flood-2', pos: p(10, 6, 30), color: '#dfe8ff', intensity: 60, range: 30, area: { x0: -8, x1: 20, z0: 8, z1: 34 } },
+    ],
+    nav: [p(-2, 0, 10), p(-2, 0, 15), p(-20, 0, 14), p(-20, 0, 19), p(-28, 0, 16), p(4, 0, 14), p(15, 0, 14), p(15, 0, 25), p(4, 0, 30), p(-10, 0, 30), p(-30, 0, 30)],
+    zones: [{ id: 'depot', x0: -36, x1: 20, z0: 8.6, z1: 34 }],
+  },
+
+  // Tanner Street: St. Brendan's parish hall, where the soup kitchen runs.
+  'tanner-c': {
+    buildings: [{ id: 'hall', x0: -10, x1: 14, z0: 8, z1: 26, h: 10, style: 'stone', faces: 1, sign: "ST. BRENDAN'S HALL", signColor: '#ffe9b0', lit: 0.4 }],
+  },
+
+  // Kettle Row, west: a yard the looters use as a stash.
+  'kettle-w': {
+    clear: [{ side: -1, x0: 8, x1: 24 }],
+    walls: [
+      { id: 'yard-w', x0: 7.6, x1: 8, z0: -28, z1: -8, h: 4, style: 'brick' },
+      { id: 'yard-e', x0: 24, x1: 24.4, z0: -28, z1: -8, h: 4, style: 'brick' },
+      { id: 'yard-back', x0: 7.6, x1: 24.4, z0: -28.6, z1: -28, h: 4, style: 'brick' },
+      { id: 'yard-front-w', x0: 8, x1: 13, z0: -8.6, z1: -8.3, h: 2.6, style: 'fence' },
+      { id: 'yard-front-e', x0: 17, x1: 24, z0: -8.6, z1: -8.3, h: 2.6, style: 'fence' },
+    ],
+    props: [
+      { id: 'yard-crates-1', kind: 'crates', pos: p(11, 0, -24), cover: true },
+      { id: 'yard-crates-2', kind: 'crates', pos: p(20, 0, -18), rotY: 0.7, cover: true },
+      { id: 'yard-car', kind: 'sedan', pos: p(16, 0, -14), rotY: 1.4, color: '#2b2b30', cover: true },
+      { id: 'yard-dump', kind: 'dumpster', pos: p(21, 0, -25.6), color: '#24432f', cover: true },
+    ],
+    lanes: [{ x0: 8, x1: 24, z0: -28, z1: -8.6 }],
+    nav: [p(15, 0, -10), p(12, 0, -16), p(12, 0, -21), p(18, 0, -23)],
+    zones: [{ id: 'yard', x0: 8, x1: 24, z0: -28, z1: -8.6 }],
+  },
+
+  // Quay Avenue: the Pier Nine crew's meeting place, a service yard behind a gate.
+  'quay-n': {
+    clear: [{ side: -1, x0: -6, x1: 14 }],
+    walls: [
+      { id: 'service-w', x0: -6.4, x1: -6, z0: -26, z1: -8, h: 5, style: 'concrete' },
+      { id: 'service-e', x0: 14, x1: 14.4, z0: -26, z1: -8, h: 5, style: 'concrete' },
+      { id: 'service-back', x0: -6.4, x1: 14.4, z0: -26.6, z1: -26, h: 5, style: 'concrete' },
+      { id: 'service-front-w', x0: -6, x1: 1, z0: -8.6, z1: -8.3, h: 3, style: 'fence' },
+      { id: 'service-front-e', x0: 6, x1: 14, z0: -8.6, z1: -8.3, h: 3, style: 'fence' },
+    ],
+    props: [
+      { id: 'service-van', kind: 'van', pos: p(8, 0, -16), rotY: 0.3, color: '#3c4a2a', cover: true },
+      { id: 'service-crates', kind: 'crates', pos: p(-2, 0, -20), cover: true },
+      { id: 'service-dump', kind: 'dumpster', pos: p(10, 0, -24), color: '#2f3b52', cover: true },
+      { id: 'service-crates-2', kind: 'crates', pos: p(0, 0, -13), rotY: 0.5, cover: true },
+    ],
+    lanes: [{ x0: -6, x1: 14, z0: -26, z1: -8.6 }],
+    nav: [p(3.5, 0, -10), p(3.5, 0, -15), p(-2, 0, -16), p(4, 0, -22), p(11, 0, -12)],
+    zones: [{ id: 'service-yard', x0: -6, x1: 14, z0: -26, z1: -8.6 }],
+  },
+};

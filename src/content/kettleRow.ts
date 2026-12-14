@@ -7,13 +7,14 @@ import { LevelSchema, type LevelInput } from './schemas';
 const p = (x: number, y: number, z: number) => ({ x, y, z });
 
 const navGrid: { x: number; y: number; z: number }[] = [];
-for (let x = -64; x <= 64; x += 8) navGrid.push(p(x, 0, 0), p(x, 0, 6.5), p(x, 0, -6.5));
+for (let x = -72; x <= 72; x += 8) navGrid.push(p(x, 0, 0), p(x, 0.15, 6.5), p(x, 0.15, -6.5));
 for (let x = -42; x <= 30; x += 8) navGrid.push(p(x, 0, 26));
 
 const input: LevelInput = {
-  id: 'kettle-row-block',
+  id: 'kettle-row',
   name: 'Kettle Row',
-  bounds: { x0: -70, x1: 70, z0: -24, z1: 32 },
+  span: 156,
+  bounds: { x0: -78, x1: 78, z0: -24, z1: 32 },
   playerStart: p(-62, 0.15, -6.6),
   playerStartYaw: Math.PI / 2,
   buildings: [
@@ -37,12 +38,12 @@ const input: LevelInput = {
         ],
       },
     },
-    { id: 'video', x0: -30, x1: -10, z0: 8, z1: 22, h: 13, style: 'stone', faces: 1, sign: 'REWIND VIDEO', signColor: '#ff3d6e' },
-    { id: 'diner', x0: -10, x1: 4, z0: 8, z1: 22, h: 8, style: 'clapboard', faces: 1, sign: "MARLOWE'S 24 HR", signColor: '#7cf2ff' },
+    { id: 'video', x0: -30, x1: -10, z0: 8, z1: 22, h: 13, style: 'stone', faces: 1, sign: 'REWIND VIDEO', signColor: '#ff3d6e', awning: 'c' },
+    { id: 'diner', x0: -10, x1: 4, z0: 8, z1: 22, h: 8, style: 'clapboard', faces: 1, sign: "MARLOWE'S 24 HR", signColor: '#7cf2ff', awning: 'a' },
     { id: 'tenement', x0: 9, x1: 34, z0: 8, z1: 22, h: 15, style: 'brick', faces: 1 },
-    { id: 'hotel', x0: 34, x1: 78, z0: 8, z1: 30, h: 12, style: 'concrete', faces: 1, sign: 'HOTEL ARGYLE', signColor: '#ff6a3d' },
+    { id: 'hotel', x0: 34, x1: 78, z0: 8, z1: 30, h: 12, style: 'concrete', faces: 1, sign: 'HOTEL ARGYLE', signColor: '#ff6a3d', lit: 0.3 },
     { id: 'westblock', x0: -78, x1: -50, z0: -22, z1: -8, h: 12, style: 'stone', faces: -1 },
-    { id: 'hardware', x0: -22, x1: 18, z0: -22, z1: -8, h: 14, style: 'redbrick', faces: -1, sign: 'DUMONT HARDWARE', signColor: '#ffb347' },
+    { id: 'hardware', x0: -22, x1: 18, z0: -22, z1: -8, h: 14, style: 'redbrick', faces: -1, sign: 'DUMONT HARDWARE', signColor: '#ffb347', awning: 'b' },
     {
       id: 'pawn',
       x0: 18,
@@ -61,13 +62,10 @@ const input: LevelInput = {
   walls: [
     { id: 'lane-rear', x0: -46, x1: 34, z0: 30, z1: 34, h: 9, style: 'brick' },
     { id: 'market-back', x0: -50, x1: -22, z0: -24, z1: -22, h: 6, style: 'brick' },
-    { id: 'west-close', x0: -71, x1: -70, z0: -8, z1: 8, h: 6, style: 'invisible' },
-    { id: 'east-close', x0: 70, x1: 71, z0: -8, z1: 8, h: 6, style: 'invisible' },
   ],
   props: [
     { id: 'bus', kind: 'bus', pos: p(-66.5, 0, 0), rotY: Math.PI / 2 + 0.06, cover: true },
     { id: 'barrier-1', kind: 'barrier', pos: p(65, 0, -3.5), rotY: Math.PI / 2, cover: true },
-    { id: 'barrier-2', kind: 'barrier', pos: p(65, 0, 0.6), rotY: Math.PI / 2, cover: true },
     { id: 'barrier-3', kind: 'barrier', pos: p(65, 0, 4.2), rotY: Math.PI / 2 + 0.1, cover: true },
     { id: 'car-n1', kind: 'sedan', pos: p(-52, 0, 3.9), color: '#5b1d24', cover: true },
     { id: 'car-n2', kind: 'sedan', pos: p(-27, 0, 3.8), rotY: 0.05, color: '#1f4e5a', cover: true },
@@ -179,7 +177,26 @@ const input: LevelInput = {
     { id: 'pawn', x0: 18, x1: 34, z0: -22, z1: -8 },
     { id: 'laundromat', x0: -46, x1: -30, z0: 8, z1: 22 },
     { id: 'lane', x0: -46, x1: 34, z0: 22, z1: 30 },
+    { id: 'kettle-row', x0: -78, x1: 78, z0: -8, z1: 8 },
+  ],
+  lanes: [
+    { x0: -46, x1: 34, z0: 22, z1: 30 },
+    { x0: 4, x1: 9, z0: 8, z1: 22 },
+  ],
+  canopies: [{ x0: -50, x1: -22, z0: -22, z1: -8, y: 4.6 }],
+  piles: [p(-57, 0.15, 7.6), p(-19.5, 0.15, -7.7), p(1, 0.15, 7.7), p(37, 0.15, -7.6), p(6, 0, 16), p(-22, 0, 27.6), p(26, 0, 22.4)],
+  lights: [
+    {
+      id: 'laundromat-light',
+      pos: p(-38, 3.6, 15),
+      color: '#e8f4ff',
+      intensity: 22,
+      range: 16,
+      flag: 'lightsRestored',
+      area: { x0: -46, x1: -30, z0: 5, z1: 22 },
+    },
   ],
 };
 
+export const KETTLE_ROW_INPUT = input;
 export const KETTLE_ROW = LevelSchema.parse(input);

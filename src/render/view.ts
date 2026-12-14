@@ -10,7 +10,8 @@ import { Effects } from './effects';
 import { Rain } from './rain';
 import { WetReflections } from './reflections';
 import { skyTexture } from './textures';
-import { buildWorld, updateLamps, type WorldVisual } from './world';
+import { City } from './city';
+import { buildDistrict } from '../content/district';
 
 export type Quality = 'low' | 'medium' | 'high';
 
@@ -26,11 +27,11 @@ const FOV_AIM = 46;
 export class View {
   readonly renderer: THREE.WebGPURenderer;
   readonly scene = new THREE.Scene();
-  readonly camera = new THREE.PerspectiveCamera(FOV, 1, 0.08, 260);
+  readonly camera = new THREE.PerspectiveCamera(FOV, 1, 0.08, 900);
   private pipeline!: THREE.RenderPipeline;
   private bloomOn = uniform(1);
   private hurt = uniform(0);
-  private world!: WorldVisual;
+  private city!: City;
   private game!: Game;
   private mats = new CharacterMaterials();
   private chars = new Map<string, CharacterVisual>();
@@ -44,7 +45,6 @@ export class View {
   private markers = new THREE.Group();
   private armLen = ARM;
   private fov = FOV;
-  private restored = false;
   private time = 0;
   private playerHitAt = -99;
   private recoil = 0;
@@ -130,19 +130,20 @@ export class View {
 
   /** Builds the visuals for a game. Rebuilding is needed only for a new level. */
   attach(game: Game): void {
-    if (!this.world) {
-      this.world = buildWorld(game.level);
-      this.scene.add(this.world.root);
-      this.reflections = new WetReflections(this.world.glows);
+    if (!this.city) {
+      const d = game.level.id === 'district' ? buildDistrict() : { cores: [], backdrop: [] };
+      this.city = new City(game.world, d);
+      this.scene.add(this.city.root);
+      this.reflections = new WetReflections(this.city.glows, game.world.ground);
       this.scene.add(this.reflections.mesh);
-      this.rain.setWorld(this.world.shelters, this.world.puddles, this.world.glows);
+      this.rain.setWorld(this.city.shelters, this.city.puddles, this.city.glows, game.world.ground);
       this.buildStatic(game);
     }
+    this.city.prime(game.player.pos.x, game.player.pos.z);
     if (this.game !== game) {
       this.game = game;
       game.events.on((e) => this.onEvent(e));
     }
-    this.restored = game.flags.has('lightsRestored');
     this.syncCharacters();
   }
 
@@ -222,9 +223,6 @@ export class View {
         break;
       case 'damage':
         if (e.target === PLAYER_ID) this.playerHitAt = this.time;
-        break;
-      case 'lights':
-        this.restored = e.restored;
         break;
     }
   }
@@ -306,9 +304,8 @@ export class View {
     if (fuse) fuse.visible = !g.flags.has('hasFuse');
 
     this.updateCamera(alpha, dt);
-    updateLamps(this.world, this.time, this.restored, dt);
-    // Neon buzzes slightly.
-    for (const [i, l] of this.world.signLights.entries()) l.intensity = 40 * (0.9 + 0.1 * Math.sin(this.time * (7 + i) + i));
+    this.city.stream(this.camera.position.x, this.camera.position.z);
+    this.city.update(this.camera.position, this.time, g.flags, dt);
     this.effects.update(dt);
     this.rain.update(dt, this.camera);
     this.reflections.update(this.camera);
