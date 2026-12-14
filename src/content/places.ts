@@ -74,7 +74,7 @@ export const PLACES: Record<string, Place> = {
       { id: 'plaza-back', x0: -9.4, x1: 9.4, z0: 24, z1: 24.6, h: 6, style: 'brick' },
     ],
     props: [
-      { id: 'metro-gate', kind: 'metrogate', pos: p(0, 0, 22.6) },
+      { id: 'metro-gate', kind: 'metrogate', pos: p(0, 0, 22.6), rotY: Math.PI },
       { id: 'metro-barrel', kind: 'firebarrel', pos: p(-4, 0, 12.5) },
     ],
     lights: [

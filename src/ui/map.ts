@@ -167,21 +167,27 @@ export class StreetMap {
     const W = ctx.canvas.width;
     const H = ctx.canvas.height;
     const pad = 40 * (W / 1200);
-    const s = Math.min((W - pad * 2) / (this.x1 - this.x0), (H - pad * 2) / (this.z1 - this.z0));
-    const ox = (W - (this.x1 - this.x0) * s) / 2;
-    const oy = (H - (this.z1 - this.z0) * s) / 2;
-    const at = (p: MapPoint) => ({ x: ox + (this.x1 - p.x) * s, y: oy + (this.z1 - p.z) * s });
+    // Fit the streets you can walk, not the empty margin the level bounds keep around them.
+    const margin = 46;
+    const vx0 = Math.max(this.x0, Math.min(...AVENUES.map((a) => a.x)) - margin);
+    const vx1 = Math.min(this.x1, Math.max(...AVENUES.map((a) => a.x)) + margin);
+    const vz0 = Math.max(this.z0, Math.min(...STREETS.map((st) => st.z)) - margin);
+    const vz1 = Math.min(this.z1, Math.max(...STREETS.map((st) => st.z)) + margin);
+    const s = Math.min((W - pad * 2) / (vx1 - vx0), (H - pad * 2) / (vz1 - vz0));
+    const ox = (W - (vx1 - vx0) * s) / 2;
+    const oy = (H - (vz1 - vz0) * s) / 2;
+    const at = (p: MapPoint) => ({ x: ox + (vx1 - p.x) * s, y: oy + (vz1 - p.z) * s });
     ctx.clearRect(0, 0, W, H);
     ctx.imageSmoothingEnabled = true;
-    ctx.drawImage(this.base, ox, oy, (this.x1 - this.x0) * s, (this.z1 - this.z0) * s);
+    ctx.drawImage(this.base, (this.x1 - vx1) * PX, (this.z1 - vz1) * PX, (vx1 - vx0) * PX, (vz1 - vz0) * PX, ox, oy, (vx1 - vx0) * s, (vz1 - vz0) * s);
     const u = W / 1200;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.font = `600 ${Math.round(13 * u)}px ui-monospace, Menlo, monospace`;
     ctx.fillStyle = 'rgba(233,228,218,0.8)';
     for (const st of STREETS) {
-      const a = at({ x: (this.x0 + this.x1) / 2 + 150, z: st.z });
-      const b = at({ x: (this.x0 + this.x1) / 2 - 150, z: st.z });
+      const a = at({ x: (vx0 + vx1) / 2 + 150, z: st.z });
+      const b = at({ x: (vx0 + vx1) / 2 - 150, z: st.z });
       ctx.fillText(st.name.toUpperCase(), a.x, a.y);
       ctx.fillText(st.name.toUpperCase(), b.x, b.y);
     }
