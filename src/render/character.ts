@@ -147,8 +147,10 @@ function hairGeometry(style: 'short' | 'bun' | 'buzz'): THREE.BufferGeometry {
     // A natural hairline: higher at the temples than the middle, with a little unevenness.
     const temples = front * Math.max(0, side - 0.15) * 0.35;
     const jag = Math.sin(v.x * 23) * 0.03 + Math.sin(v.z * 17 + 1) * 0.02;
-    const line = 0.4 * front + temples + jag - 0.5 * Math.max(0, -v.z) + (side > 0.75 ? 0.25 : 0) * (1 - Math.max(0, -v.z));
-    const k = v.y > line ? lift : 0.9;
+    const line = 0.56 * front + temples + jag - 0.5 * Math.max(0, -v.z) + (side > 0.75 ? 0.25 : 0) * (1 - Math.max(0, -v.z));
+    // Blend across the hairline so it reads as hair thinning out, not a hard helmet edge.
+    const t = THREE.MathUtils.smoothstep(v.y, line - 0.08, line + 0.08);
+    const k = 0.9 + (lift - 0.9) * t;
     // Some volume on top.
     const top = style === 'short' && v.y > 0.5 ? 1 + (v.y - 0.5) * 0.12 : 1;
     p.setXYZ(i, v.x * k, v.y * k * top, v.z * k);
@@ -215,20 +217,20 @@ export class CharacterVisual {
       cp.add('belt', new THREE.BoxGeometry(0.09, 0.012, 0.01), sx * 0.1, 0.12, 0.112, 0, sx * 0.4, sx * 0.3);
     }
     // Neck.
-    cp.add('skin', lathe([[0.05, 0.5], [0.048, 0.62], [0.052, 0.72]], 1.05, 14));
+    cp.add('skin', lathe([[0.072, 0.5], [0.06, 0.56], [0.056, 0.62], [0.058, 0.7]], 1.1, 16));
     cp.build(this.chest, m);
 
     // ---- head: skull, face, ears, hair or hat ----
     this.head = new THREE.Group();
-    this.head.position.y = 0.66;
+    this.head.position.y = 0.645;
     this.chest.add(this.head);
     const hd = new Parts();
     const hy = 0.13;
     hd.add('skin', headGeometry(), 0, hy, 0, 0, 0, 0, 0.094, 0.118, 0.106);
     // Ears.
     for (const sx of [-1, 1]) {
-      hd.add('skin', new THREE.SphereGeometry(1, 12, 10), sx * 0.093, hy + 0.003, -0.01, 0, sx * 0.35, 0, 0.012, 0.028, 0.019);
-      hd.add('skin', new THREE.TorusGeometry(0.016, 0.004, 5, 12, Math.PI * 1.4), sx * 0.099, hy + 0.004, -0.01, 0, sx * Math.PI / 2, -Math.PI * 0.2);
+      hd.add('skin', new THREE.SphereGeometry(1, 12, 10), sx * 0.088, hy + 0.003, -0.01, 0, sx * 0.2, 0, 0.01, 0.028, 0.019);
+      hd.add('skin', new THREE.TorusGeometry(0.016, 0.004, 5, 12, Math.PI * 1.4), sx * 0.093, hy + 0.004, -0.01, 0, sx * Math.PI / 2, -Math.PI * 0.2);
     }
     // Nose: bridge, tip and nostril wings.
     hd.add('skin', new THREE.CylinderGeometry(0.006, 0.012, 0.04, 8), 0, hy + 0.002, 0.1, -0.35, 0, 0);
