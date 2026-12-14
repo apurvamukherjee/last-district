@@ -63,6 +63,13 @@ export interface HudState {
   thirst: number;
   bleeding: boolean;
   cash: number;
+  /** What F does here: get in, break in, pull the driver out, get out. */
+  carPrompt: string | null;
+  /** The car the player drives: speed in km/h, damage 0..100, blown tyres. */
+  car: { kmh: number; health: number; tyres: boolean; name: string } | null;
+  /** Wanted level 0..3, and whether the police have lost sight and are searching. */
+  wanted: number;
+  searching: boolean;
 }
 
 export interface BagRow {

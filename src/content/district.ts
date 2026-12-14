@@ -1,7 +1,8 @@
 import { mulberry32 } from '../core/math';
 import { KETTLE_ROW_INPUT } from './kettleRow';
 import { PLACES } from './places';
-import type { Placement } from './placement';
+import { METRO_LEVEL } from './metro';
+import { IDENTITY, type Placement } from './placement';
 import { LevelSchema, type LevelDef, type LevelInput } from './schemas';
 import { generateJunction, generateStreet } from './streets';
 
@@ -164,6 +165,9 @@ export function buildDistrict(): District {
       segments.push({ id, name: `${av.name} & ${st.name}`, district: district.id, level, at: { x: av.x, z: st.z, rot: 0 } });
     }
   }
+
+  // The metro runs under Mercer Avenue from Kettle Row to the Heights; authored in world space.
+  segments.push({ id: 'metro', name: 'Metro Line 2', district: 'kettle', level: LevelSchema.parse(METRO_LEVEL), at: IDENTITY });
 
   cached = { segments, cores: blockCores(), backdrop: backdrop(), bounds: { x0: -236, x1: 236, z0: -150, z1: 406 } };
   return cached;

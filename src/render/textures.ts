@@ -35,6 +35,7 @@ export const BRICK_PALETTES: Record<string, { base: string; mortar: string; vary
   stone: { base: '#5b5853', mortar: '#3a3835', vary: 12 },
   concrete: { base: '#4f5054', mortar: '#3e3f42', vary: 8 },
   clapboard: { base: '#4a5a57', mortar: '#2c3533', vary: 8 },
+  tile: { base: '#c4bea6', mortar: '#5c5a52', vary: 12 },
 };
 
 /** Draws masonry on an area of a canvas. Scale is pixels per metre. */
@@ -52,6 +53,20 @@ export function drawMasonry(ctx: CanvasRenderingContext2D, style: string, x: num
     for (let by = y; by < y + h; by += board) {
       ctx.fillStyle = shade(pal.vary);
       ctx.fillRect(x, by, w, board - Math.max(1, ppm * 0.02));
+    }
+    return;
+  }
+  if (style === 'tile') {
+    // Station tiles, 15 cm square, with a band of the line's green.
+    const t = 0.15 * ppm;
+    const greenBand = new THREE.Color('#2e5a46');
+    for (let by = y; by < y + h; by += t) {
+      const v = 1 - (by - y) / h;
+      const band = v > 0.3 && v < 0.38;
+      for (let bx = x; bx < x + w; bx += t) {
+        ctx.fillStyle = band ? `#${greenBand.clone().offsetHSL(0, 0, (rand() - 0.5) * 0.04).getHexString()}` : shade(pal.vary);
+        ctx.fillRect(bx + 1, by + 1, t - 2, t - 2);
+      }
     }
     return;
   }

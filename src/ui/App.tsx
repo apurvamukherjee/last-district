@@ -30,8 +30,12 @@ export interface UiActions {
   sellItem(id: string): void;
   closeBag(): void;
   closeMap(): void;
+  /** After the chapter: back on the street with the city open. */
+  freeRoam(): void;
   /** Draws the minimap into the HUD's canvas, or the full map into the map screen's. */
   drawMap(canvas: HTMLCanvasElement, full: boolean): void;
+  /** Click on the full map: sets a waypoint there, or clears it when clicked again. */
+  mapClick(canvas: HTMLCanvasElement, clientX: number, clientY: number): void;
 }
 
 export function App({ actions }: { actions: UiActions }) {
@@ -144,6 +148,7 @@ function Results({ actions }: { actions: UiActions }) {
           </tbody>
         </table>
         <nav class="buttons">
+          <Btn onClick={actions.freeRoam}>Keep exploring the city</Btn>
           <Btn onClick={actions.newGame}>Play again</Btn>
           <Btn onClick={actions.quit}>Main menu</Btn>
         </nav>
@@ -299,7 +304,15 @@ function MapScreen({ actions }: { actions: UiActions }) {
         <div class="kicker">KETTLE ROW · PORT CALDER</div>
         <div class="muted">M or Esc to close</div>
       </div>
-      <canvas ref={ref} class="map-canvas" />
+      <canvas
+        ref={ref}
+        class="map-canvas"
+        onClick={(e) => {
+          if (!ref.current) return;
+          actions.mapClick(ref.current, e.clientX, e.clientY);
+          actions.drawMap(ref.current, true);
+        }}
+      />
       <div class="map-key">
         <span><i class="k-you" /> You</span>
         <span><i class="k-obj" /> Objective</span>
@@ -308,6 +321,7 @@ function MapScreen({ actions }: { actions: UiActions }) {
         <span><i class="k-job" /> Side job</span>
         <span><i class="k-offer" /> Job offered</span>
         <span><i class="k-threat" /> Hunting you</span>
+        <span><i class="k-way" /> Waypoint (click the map)</span>
       </div>
       <button class="btn map-close" onClick={actions.closeMap}>Back to the street</button>
     </div>
@@ -345,6 +359,26 @@ function Hud({ actions }: { actions: UiActions }) {
       <div class="clock">
         <b>{h.clock}</b> {h.weather}
       </div>
+      {h.wanted > 0 && (
+        <div class={`wanted ${h.searching ? 'searching' : ''}`}>
+          {[1, 2, 3].map((i) => (
+            <span key={i} class={i <= h.wanted ? 'on' : ''}>★</span>
+          ))}
+          <div class="wlabel">{h.searching ? 'SEARCHING' : 'WANTED'}</div>
+        </div>
+      )}
+      {h.car && (
+        <div class="speedo">
+          <div class="kicker">{h.car.name.toUpperCase()}</div>
+          <div class="kmh">
+            <b>{h.car.kmh}</b> km/h
+          </div>
+          <div class="bar carhp">
+            <div style={{ width: `${Math.max(0, Math.round(h.car.health))}%` }} />
+          </div>
+          {h.car.tyres && <div class="warn blink">TYRES BLOWN</div>}
+        </div>
+      )}
       <div class="objective">
         <div class="kicker">{h.mission ? h.mission.toUpperCase() : 'OBJECTIVE'}</div>
         <div>{h.objective}</div>
@@ -361,6 +395,11 @@ function Hud({ actions }: { actions: UiActions }) {
         <div class={`marker ${marker.onScreen ? '' : 'edge'}`} style={{ left: `${marker.x}px`, top: `${marker.y}px` }}>
           <div class="diamond" />
           <div class="mdist">{Math.round(marker.dist)} m</div>
+        </div>
+      )}
+      {h.carPrompt && (
+        <div class={`prompt car ${h.prompt ? 'second' : ''}`}>
+          <span class="key">F</span> {h.carPrompt}
         </div>
       )}
       {h.prompt && (

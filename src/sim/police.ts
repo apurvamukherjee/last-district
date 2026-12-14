@@ -306,7 +306,7 @@ export class Police {
       this.deploy(u, false);
     }
     const stripAt = fromX ? { x: n.x + sx * (JUNCTION_HALF + 6), z: n.z } : { x: n.x, z: n.z + sz * (JUNCTION_HALF + 6) };
-    this.spikes.push({ id: `spikes-${this.next++}`, x: stripAt.x, z: stripAt.z, yaw: fromX ? 0 : Math.PI / 2, half: 4.6 });
+    this.spikes.push({ id: `spikes-${this.next++}`, x: stripAt.x, z: stripAt.z, yaw: fromX ? Math.PI / 2 : 0, half: 4.6 });
   }
 
   private deploy(u: PoliceUnit, alerted: boolean): void {

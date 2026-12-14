@@ -61,6 +61,7 @@ import { Police } from './police';
 import { enterKind, enterVehicle, runOver, shotThroughCar, updateDriving, vehicleNear } from './driving';
 import { CAR_MODELS, damageVehicle, makeVehicle, type CarModelId, type Livery, type Vehicle } from './vehicles';
 import { Layer } from '../physics/PhysicsWorld';
+import { UNDERGROUND_Y } from '../content/metro';
 
 export const PLAYER_ID = 'player';
 export const PLAYER_RADIUS = 0.32;
@@ -127,6 +128,8 @@ export class Game implements MissionHost {
   searched = new Map<string, number>();
   stats: Stats = { shotsFired: 0, shotsHit: 0, headshots: 0, damageTaken: 0, kills: 0 };
   status: GameStatus = 'playing';
+  /** The chapter is finished and the city stays open: no main mission runs. */
+  roaming = false;
   time = 0;
   objective = '';
   lastCheckpoint: Snapshot | null = null;
@@ -405,13 +408,17 @@ export class Game implements MissionHost {
     if (this.status === 'playing') this.updatePlayer(dt, a);
     for (const e of this.enemies) updateEnemy(this, e, dt);
     if (this.status === 'playing') {
-      const underground = p.pos.y < -10;
+      const underground = p.pos.y < UNDERGROUND_Y;
       if (!underground) this.crowd.update(dt, p.pos, { daylight: this.clock.daylight, rain: this.clock.weather.rain });
       this.traffic.update(dt);
       this.police.update(dt);
-      if (Math.floor(this.time) !== Math.floor(this.time + dt)) this.tidyCars();
+      if (Math.floor(this.time) !== Math.floor(this.time + dt)) {
+        this.tidyCars();
+        const crew = this.enemies.filter((e) => e.group === 'metro-crew');
+        if (crew.length && crew.every((e) => e.state === 'dead')) this.flags.add('metroCleared');
+      }
     }
-    if (this.status === 'playing') this.mission.update();
+    if (this.status === 'playing' && !this.roaming) this.mission.update();
     if (this.status === 'playing') for (const r of [...this.sides.values()]) r.update();
     this.refreshObjective();
     this.physics.step(dt);
@@ -894,6 +901,7 @@ export class Game implements MissionHost {
       if (it && this.shown(it)) consider('giver', it.id, it.pos, it.radius, 0);
     }
     for (const it of this.level.interactables) if (it.use === 'sleep' && this.shown(it)) consider('sleep', it.id, it.pos, it.radius, 0);
+    for (const it of this.level.interactables) if (it.use === 'travel' && this.shown(it)) consider('travel', it.id, it.pos, it.radius, 0);
     for (const s of this.level.stores) consider('store', s.id, s.pos, s.radius, 0);
     for (const l of this.level.loot) if (this.lootReady(l.id)) consider('loot', l.id, l.pos, l.radius, SEARCH_TIME);
     return best;
@@ -926,6 +934,7 @@ export class Game implements MissionHost {
       const job = this.jobsOnOffer().find((d) => d.giver === id);
       if (job) this.startJob(job);
     } else if (kind === 'sleep') this.sleep();
+    else if (kind === 'travel') this.travel(id);
     else if (kind === 'loot') this.search(id);
     else {
       const store = this.level.stores.find((s) => s.id === id)!;
@@ -1007,7 +1016,8 @@ export class Game implements MissionHost {
 
   lightAt(pos: Vec3): number {
     // Fog and rain dull the daylight a little.
-    return lightLevel(this.level, this.flags, pos, this.clock.daylight * (1 - this.clock.weather.fog * 0.3));
+    const daylight = pos.y < UNDERGROUND_Y ? 0 : this.clock.daylight * (1 - this.clock.weather.fog * 0.3);
+    return lightLevel(this.level, this.flags, pos, daylight);
   }
 
   // ---- mission host -----------------------------------------------------
@@ -1109,6 +1119,27 @@ export class Game implements MissionHost {
    * Sleeps on a bed until morning, or until 21:00 if it is already day. Heals, uses up some
    * food and water, and saves.
    */
+  /** Down to the metro or back up to the street: a short walk on the stairs, done as a cut. */
+  travel(id: string): void {
+    const it = this.interactable(id);
+    if (!it?.to) return;
+    if (this.enemies.some((e) => e.state === 'combat' && dist(e.pos, this.player.pos) < 15)) {
+      this.notice('Not with them this close.');
+      return;
+    }
+    const p = this.player;
+    const to = { ...it.to };
+    p.pos = to;
+    p.prevPos = { ...to };
+    p.yaw = p.prevYaw = p.aimYaw = it.toYaw ?? p.yaw;
+    p.velX = p.velY = p.velZ = 0;
+    this.physics.setCharacterPosition(PLAYER_ID, to);
+    const down = to.y < UNDERGROUND_Y;
+    // Kestrel keeps three men down there until they are dealt with.
+    if (down && !this.flags.has('metroCleared') && !this.enemies.some((e) => e.group === 'metro-crew')) this.runAction({ type: 'spawnGroup', group: 'metro-crew' });
+    this.events.emit({ type: 'travel', to: down ? 'metro' : 'street' });
+  }
+
   sleep(): boolean {
     if (this.enemies.some((e) => e.state === 'combat')) {
       this.notice("You can't sleep with them this close.");
@@ -1157,6 +1188,7 @@ export class Game implements MissionHost {
 
   /** The main objective's marker, for the HUD and the map. */
   objectiveMarker(): Vec3 | null {
+    if (this.roaming) return null;
     return this.markerFor(this.mission);
   }
 
@@ -1218,6 +1250,18 @@ export class Game implements MissionHost {
     this.events.emit({ type: 'missionComplete' });
   }
 
+  /** After the last mission: back on the street with the story done and the city open. */
+  freeRoam(): void {
+    if (this.status !== 'complete') return;
+    this.status = 'playing';
+    this.enterRoaming();
+  }
+
+  private enterRoaming(): void {
+    this.roaming = true;
+    this.objectiveChanged('Free roam. Side jobs, shops, cars and the metro are all open.', -1);
+  }
+
   // ---- saves ------------------------------------------------------------
 
   snapshot(pendingOnStart = false, stepIndex = this.mission.stepIndex): Snapshot {
@@ -1229,6 +1273,7 @@ export class Game implements MissionHost {
       mainIndex: this.mainIndex,
       missionId: this.mission.def.id,
       stepIndex,
+      ...(this.roaming ? { roaming: true } : {}),
       sides: Object.fromEntries([...this.sides].map(([id, r]) => [id, r.stepIndex])),
       sidesDone: [...this.sidesDone],
       pendingOnStart,
@@ -1350,7 +1395,9 @@ export class Game implements MissionHost {
       for (const a of r.step!.onStart) if (a.type === 'spawnGroup') this.runAction(a);
       this.sides.set(id, r);
     }
-    this.mission.resume(s.stepIndex, s.pendingOnStart);
+    this.roaming = false;
+    if (s.roaming) this.enterRoaming();
+    else this.mission.resume(s.stepIndex, s.pendingOnStart);
     if (this.flags.has('lightsRestored')) this.events.emit({ type: 'lights', restored: true });
     this.events.flush();
   }

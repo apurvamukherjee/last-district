@@ -21,7 +21,7 @@ const DETAIL = 28;
 
 const LAMP_LIGHTS = 14;
 const SIGN_LIGHTS = 6;
-const AREA_LIGHTS = 4;
+const AREA_LIGHTS = 6;
 
 interface Slot {
   seg: Segment;
@@ -64,7 +64,8 @@ export class City {
 
     const farMat = (this.farMat = farFacadeMaterial());
     this.slots = world.segments.map((seg, index) => {
-      const local = { x0: -seg.level.span / 2, x1: seg.level.span / 2, z0: -30, z1: 30 };
+      // The metro is authored in world space and spans its own bounds, not a street's width.
+      const local = seg.level.kind === 'underground' ? seg.level.bounds : { x0: -seg.level.span / 2, x1: seg.level.span / 2, z0: -30, z1: 30 };
       const rect = rectToWorld(seg.at, local);
       const far = new MeshBatcher();
       for (const bl of seg.level.buildings) {

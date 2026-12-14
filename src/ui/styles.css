@@ -130,3 +130,19 @@ html, body { margin: 0; height: 100%; background: #07080b; overflow: hidden; }
 .objective .job { margin-top: 10px; font-size: 15px; color: #cfe9e3; }
 .objective .job .kicker { color: #7fd0c0; }
 .map-close { align-self: center; }
+.k-way { background: #c08ae8; border-radius: 50% 50% 50% 0; transform: rotate(-45deg); }
+.wanted { position: absolute; right: 28px; top: 250px; text-align: right; font-size: 22px; letter-spacing: 0.1em; }
+.wanted span { color: rgba(255, 255, 255, 0.18); }
+.wanted span.on { color: #f2d16b; }
+.wanted:not(.searching) span.on { animation: wantedflash 0.9s steps(2) infinite; }
+.wanted .wlabel { font-size: 10px; letter-spacing: 0.25em; color: var(--muted); }
+.wanted.searching .wlabel { color: #8fb0ff; }
+@keyframes wantedflash { 50% { color: #6aa0ff; } }
+.speedo { position: absolute; right: 30px; bottom: 96px; text-align: right; width: 170px; }
+.speedo .kmh { font-family: var(--cond); font-size: 16px; color: var(--muted); }
+.speedo .kmh b { font-size: 38px; color: var(--ink); margin-right: 4px; }
+.speedo .carhp { height: 5px; background: rgba(255, 255, 255, 0.12); margin-top: 4px; display: block; }
+.speedo .carhp div { height: 100%; background: #c9b48a; }
+.speedo .warn { font-size: 10px; letter-spacing: 0.2em; color: var(--red); margin-top: 4px; }
+.prompt.car { top: 68%; }
+.prompt.car.second { top: 72%; }

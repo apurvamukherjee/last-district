@@ -196,6 +196,8 @@ export interface Snapshot {
   campaignId: string;
   mainIndex: number;
   missionId: string;
+  /** Saved after the chapter ended, in free roam. */
+  roaming?: boolean;
   stepIndex: number;
   /** Side jobs under way (job id to step) and the ones finished. */
   sides: Record<string, number>;

@@ -46,7 +46,7 @@ export class Effects {
     this.sparkLife = new Float32Array(n);
 
     const puffGeo = new THREE.IcosahedronGeometry(0.12, 0);
-    for (let i = 0; i < 20; i++) {
+    for (let i = 0; i < 48; i++) {
       const mesh = new THREE.Mesh(puffGeo, new THREE.MeshBasicMaterial({ color: '#3a3632', transparent: true, depthWrite: false }));
       mesh.visible = false;
       this.root.add(mesh);
@@ -100,6 +100,18 @@ export class Effects {
       p.life = flesh ? 0.5 : 0.7;
       p.mesh.scale.setScalar(flesh ? 0.6 : 1);
     }
+  }
+
+  /** A puff of engine smoke from a wrecked car, or dust from a crash. */
+  smoke(at: Vec3, dark: boolean): void {
+    const p = this.puffs.find((x) => x.life <= 0);
+    if (!p) return;
+    p.mesh.position.set(at.x + (Math.random() - 0.5) * 0.3, at.y, at.z + (Math.random() - 0.5) * 0.3);
+    p.vel.set((Math.random() - 0.5) * 0.4, 0.9 + Math.random() * 0.5, (Math.random() - 0.5) * 0.4);
+    (p.mesh.material as THREE.MeshBasicMaterial).color.set(dark ? '#1c1b1a' : '#6a655e');
+    p.mesh.visible = true;
+    p.life = 1.2;
+    p.mesh.scale.setScalar(2.2);
   }
 
   update(dt: number): void {

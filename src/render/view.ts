@@ -16,6 +16,8 @@ import { WetReflections } from './reflections';
 import { daySkyTexture, skyTexture } from './textures';
 import { City } from './city';
 import { buildDistrict } from '../content/district';
+import { UNDERGROUND_Y } from '../content/metro';
+import { VehicleVisuals } from './vehicles';
 
 export type Quality = 'low' | 'medium' | 'high';
 
@@ -26,6 +28,9 @@ const DAY_HEMI_GROUND = new THREE.Color('#4a463e');
 const MOON = new THREE.Color('#8aa3d6');
 const SUN = new THREE.Color('#f2e6d0');
 const NIGHT_FOG = new THREE.Color('#131926');
+const UNDER_FOG = new THREE.Color('#0a0b0d');
+const UNDER_HEMI_SKY = new THREE.Color('#9a9c9e');
+const UNDER_HEMI_GROUND = new THREE.Color('#3a342c');
 const DAY_FOG = new THREE.Color('#9aa0a6');
 
 const ARM = 2.7;
@@ -45,6 +50,16 @@ export class View {
   private bloomOn = uniform(1);
   private hurt = uniform(0);
   private city!: City;
+  private vehicles!: VehicleVisuals;
+  /** Chase camera while driving: lags behind the car's heading; the mouse orbits it for a moment. */
+  private camYaw = 0;
+  private orbit = 0;
+  private orbitIdle = 0;
+  private lastAim = 0;
+  private wasDriving = false;
+  private underground = false;
+  /** Chevrons painted along the GPS route on the road while driving. */
+  private gps = makeGpsChevrons();
   private game!: Game;
   private mats = new CharacterMaterials();
   private chars = new Map<string, CharacterVisual>();
@@ -106,7 +121,7 @@ export class View {
     this.moon.shadow.bias = -0.0008;
     this.moon.shadow.normalBias = 0.03;
     this.scene.add(this.moon, this.moon.target);
-    this.scene.add(this.effects.root, this.rain.mesh, this.markers, this.fill);
+    this.scene.add(this.effects.root, this.rain.mesh, this.markers, this.fill, this.gps);
 
     this.pipeline = new THREE.RenderPipeline(this.renderer);
     const scenePass = pass(this.scene, this.camera);
@@ -160,6 +175,8 @@ export class View {
       this.scene.add(this.reflections.mesh);
       this.rain.setWorld(this.city.shelters, this.city.puddles, this.city.glows, game.world.ground);
       this.buildStatic(game);
+      this.vehicles = new VehicleVisuals(game.roads);
+      this.scene.add(this.vehicles.root);
     }
     this.city.prime(game.player.pos.x, game.player.pos.z);
     if (this.game !== game) {
@@ -371,10 +388,23 @@ export class View {
     const ledger = this.scene.getObjectByName('ledger');
     if (ledger) ledger.visible = !g.flags.has('hasLedger');
 
-    this.updateCamera(alpha, dt);
+    this.vehicles.update(g.vehicles.values(), {
+      alpha,
+      time: g.time,
+      daylight: this.underground ? 0 : g.clock.daylight,
+      driving: p.vehicle,
+      camera: this.camera.position,
+      spikes: g.police.spikes,
+      smoke: (at, dark) => this.effects.smoke(at, dark),
+      dt,
+    });
+    if (p.vehicle) this.updateDriveCamera(alpha, dt);
+    else this.updateCamera(alpha, dt);
+    // The driver sits inside the car; the figure is hidden while driving.
+    if (p.vehicle) pc.root.visible = false;
     this.city.stream(this.camera.position.x, this.camera.position.z);
     this.applyTimeOfDay(g, dt);
-    this.city.update(this.camera.position, this.time, g.flags, dt, g.clock.daylight);
+    this.city.update(this.camera.position, this.time, g.flags, dt, this.underground ? 0 : g.clock.daylight);
     this.effects.update(dt);
     this.rain.update(dt, this.camera);
     this.reflections.update(this.camera);
@@ -391,6 +421,7 @@ export class View {
   private updateCamera(alpha: number, dt: number): void {
     const g = this.game;
     const p = g.player;
+    this.wasDriving = false;
     const pos = lerpV(p.prevPos, p.pos, alpha);
     const pivot = shoulderPivot({ pos, aimYaw: p.aimYaw, crouching: p.crouching, aiming: p.aiming });
     const fwd = dirFromYawPitch(p.aimYaw, p.aimPitch);
@@ -419,8 +450,80 @@ export class View {
     this.moon.target.position.set(pos.x, 0, pos.z);
   }
 
+  private updateDriveCamera(alpha: number, dt: number): void {
+    const g = this.game;
+    const p = g.player;
+    const v = g.vehicles.get(p.vehicle!);
+    if (!v) return this.updateCamera(alpha, dt);
+    const pos = lerpV(v.prevPos, v.pos, alpha);
+    const carYaw = v.prevYaw + angleDelta(v.prevYaw, v.yaw) * alpha;
+    if (!this.wasDriving) {
+      this.wasDriving = true;
+      this.camYaw = carYaw;
+      this.orbit = 0;
+      this.lastAim = p.aimYaw;
+    }
+    // Whatever the mouse turned since last frame orbits the camera; it eases back once let go.
+    const turned = angleDelta(this.lastAim, p.aimYaw);
+    if (Math.abs(turned) > 1e-4) {
+      this.orbit = Math.max(-Math.PI, Math.min(Math.PI, this.orbit + turned));
+      this.orbitIdle = 0;
+    } else this.orbitIdle += dt;
+    if (this.orbitIdle > 1.2) this.orbit *= Math.max(0, 1 - dt * 2.5);
+    // Follow the heading, not the slide, and don't swing round when reversing.
+    if (v.speed > -1) this.camYaw += angleDelta(this.camYaw, carYaw) * Math.min(1, dt * 3.2);
+    const yaw = this.camYaw + this.orbit;
+    p.aimYaw = yaw;
+    this.lastAim = yaw;
+    const speed = Math.abs(v.speed);
+    const wantFov = FOV + Math.min(14, speed * 0.4);
+    this.fov += (wantFov - this.fov) * Math.min(1, dt * 4);
+    if (Math.abs(this.camera.fov - this.fov) > 0.01) {
+      this.camera.fov = this.fov;
+      this.camera.updateProjectionMatrix();
+    }
+    const f = { x: Math.sin(yaw), z: Math.cos(yaw) };
+    const arm = 6.6 + Math.min(2.2, speed * 0.06);
+    const pivot = { x: pos.x, y: pos.y + 1.9, z: pos.z };
+    const dir = { x: -f.x, y: 0.3, z: -f.z };
+    const n = Math.hypot(dir.x, dir.y, dir.z);
+    dir.x /= n;
+    dir.y /= n;
+    dir.z /= n;
+    const hit = g.physics.castRay(pivot, dir, arm + 0.3, { layers: Layer.World });
+    const len = hit ? Math.max(1.5, hit.distance - 0.3) : arm;
+    this.camera.position.set(pivot.x + dir.x * len, pivot.y + dir.y * len, pivot.z + dir.z * len);
+    this.camera.lookAt(pos.x + f.x * 5, pos.y + 1.1, pos.z + f.z * 5);
+    this.fill.position.set(pos.x, pos.y + 3, pos.z);
+    const day = g.clock.daylight;
+    const sunAngle = ((g.clock.minute - 720) / 720) * Math.PI;
+    const sx = -22 + day * (Math.sin(sunAngle) * 60 + 22);
+    this.moon.position.set(pos.x + sx, 45 - day * 10, pos.z + 16 + day * 14);
+    this.moon.target.position.set(pos.x, 0, pos.z);
+  }
+
   /** Sky, ambient light, sun or moon, fog, exposure and rain from the clock and weather. */
   private applyTimeOfDay(g: Game, dt: number): void {
+    // Underground: no sky, sun or rain; a dim grey bounce and close, dark fog.
+    const under = this.camera.position.y < UNDERGROUND_Y + 4;
+    if (under !== this.underground) {
+      this.underground = under;
+      this.rain.mesh.visible = !under;
+      this.reflections.mesh.visible = !under;
+    }
+    if (under) {
+      const fog = this.scene.fog as THREE.FogExp2;
+      fog.color.copy(UNDER_FOG);
+      fog.density = 0.02;
+      this.hemi.color.copy(UNDER_HEMI_SKY);
+      this.hemi.groundColor.copy(UNDER_HEMI_GROUND);
+      this.hemi.intensity = 0.7;
+      this.moon.intensity = 0;
+      this.scene.environmentIntensity = 0.25;
+      this.renderer.toneMappingExposure += (1.55 - this.renderer.toneMappingExposure) * Math.min(1, dt * 3);
+      this.rain.setWeather(0);
+      return;
+    }
     const day = g.clock.daylight;
     const w = g.clock.weather;
     this.dayU.value = day;
@@ -444,6 +547,35 @@ export class View {
     const exposure = lerp(1.7, 0.95);
     this.renderer.toneMappingExposure += (exposure - this.renderer.toneMappingExposure) * k;
     this.rain.setWeather(w.rain);
+  }
+
+  /** Lays chevrons every 7 m along the next 160 m of the route, pointing the way; none on foot. */
+  setRoute(route: { x: number; z: number }[] | null, driving: boolean): void {
+    const m = this.gps;
+    let n = 0;
+    if (route && driving) {
+      const dummy = GPS_DUMMY;
+      let carry = 4;
+      let walked = 0;
+      for (let i = 1; i < route.length && n < m.instanceMatrix.count && walked < 160; i++) {
+        const a = route[i - 1]!;
+        const b = route[i]!;
+        const len = Math.hypot(b.x - a.x, b.z - a.z);
+        if (len < 0.01) continue;
+        const yaw = Math.atan2(b.x - a.x, b.z - a.z);
+        let t = carry;
+        for (; t < len && n < m.instanceMatrix.count; t += 7) {
+          dummy.position.set(a.x + ((b.x - a.x) * t) / len, 0.06, a.z + ((b.z - a.z) * t) / len);
+          dummy.rotation.set(0, yaw, 0);
+          dummy.updateMatrix();
+          m.setMatrixAt(n++, dummy.matrix);
+        }
+        carry = t - len;
+        walked += len;
+      }
+    }
+    m.count = n;
+    m.instanceMatrix.needsUpdate = true;
   }
 
   /** Screen position (CSS pixels) of a world point, for HUD markers. */
@@ -476,7 +608,8 @@ export class View {
       c.root.visible = true;
       c.root.position.set(pos.x, pos.y, pos.z);
       c.root.rotation.y = p.prevYaw + angleDelta(p.prevYaw, p.yaw) * alpha;
-      c.update({ speed: p.speed, grounded: true, crouching: false, aiming: false, aimPitch: 0, weapon: null, swing: -1, sinceHit: 9, dead: false, sinceDeath: 0, recoil: 0 }, dt);
+      const down = p.state === 'down';
+      c.update({ speed: p.speed, grounded: true, crouching: false, aiming: false, aimPitch: 0, weapon: null, swing: -1, sinceHit: 9, dead: down, sinceDeath: down ? 40 - p.timer : 0, recoil: 0 }, dt);
     }
     for (const [id, v] of this.peds) {
       if (live.has(id)) continue;
@@ -493,4 +626,26 @@ function enemySwing(e: Enemy, now: number): number {
   if (e.windup > 0) return 0.3 * (1 - e.windup / WINDUP);
   const since = now - e.firedAt;
   return since < 0.35 ? 0.3 + 0.7 * (since / 0.35) : -1;
+}
+
+const GPS_DUMMY = new THREE.Object3D();
+
+function makeGpsChevrons(): THREE.InstancedMesh {
+  // A flat chevron, pointing along +Z, lying on the road.
+  const sh = new THREE.Shape();
+  sh.moveTo(0, 0.9);
+  sh.lineTo(1.1, -0.2);
+  sh.lineTo(0.75, -0.55);
+  sh.lineTo(0, 0.2);
+  sh.lineTo(-0.75, -0.55);
+  sh.lineTo(-1.1, -0.2);
+  sh.closePath();
+  const geo = new THREE.ShapeGeometry(sh);
+  geo.rotateX(Math.PI / 2);
+  const mat = new THREE.MeshBasicMaterial({ color: new THREE.Color('#c08ae8').multiplyScalar(1.6), transparent: true, opacity: 0.55, depthWrite: false, side: THREE.DoubleSide });
+  const mesh = new THREE.InstancedMesh(geo, mat, 24);
+  mesh.count = 0;
+  mesh.frustumCulled = false;
+  mesh.renderOrder = 2;
+  return mesh;
 }

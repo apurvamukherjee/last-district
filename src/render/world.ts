@@ -5,6 +5,8 @@ import { mulberry32 } from '../core/math';
 import { interiorWalls, sidewalkRects, SIDEWALK_HEIGHT } from '../sim/levelPhysics';
 import { addDressing } from './dressing';
 import { MeshBatcher, placed, worldBox } from './geometry';
+import { metroDecor } from './metro';
+import { METRO_Y } from '../content/metro';
 import { addProp, propMaterial } from './props';
 import { isShared, shared } from './shared';
 import {
@@ -96,7 +98,7 @@ export const LAMP_CANDELA = 260;
 /** Depth of the rooms behind the street facades. */
 const ROOM_DEPTH = 1.6;
 
-function coneTexture(): THREE.Texture {
+export function coneTexture(): THREE.Texture {
   const c = document.createElement('canvas');
   c.width = 64;
   c.height = 128;
@@ -146,7 +148,7 @@ export function wallMaterial(style: string): THREE.MeshStandardMaterial {
           map: wallTexture(style),
           normalMap: wallNormal(style),
           normalScale: new THREE.Vector2(1.2, 1.2),
-          roughness: 0.78,
+          roughness: style === 'tile' ? 0.3 : 0.78,
           metalness: 0,
         }),
   );
@@ -268,7 +270,9 @@ export function* buildStreet(level: LevelDef, at: Placement, opts: { seed: numbe
     const w = toWorld(at, { x, y, z });
     puddles.push({ x: w.x, z: w.z, y, r: r * 0.7 });
   };
-  const puddleCount = street ? Math.round((46 * level.span) / 156) : 3;
+  const underground = level.kind === 'underground';
+  const floorY = underground ? METRO_Y : 0;
+  const puddleCount = street ? Math.round((46 * level.span) / 156) : underground ? 0 : 3;
   for (let i = 0; i < puddleCount; i++) {
     const onWalk = street && rnd() < 0.25;
     const x = street ? -(half - 12) + rnd() * (level.span - 24) : (rnd() - 0.5) * 9;
@@ -277,8 +281,9 @@ export function* buildStreet(level: LevelDef, at: Placement, opts: { seed: numbe
   }
   for (const lane of level.lanes) {
     const n = Math.round(((lane.x1 - lane.x0) * (lane.z1 - lane.z0)) / 55);
-    for (let i = 0; i < n; i++) addPuddle(lane.x0 + 1 + rnd() * (lane.x1 - lane.x0 - 2), 0.008, lane.z0 + 1 + rnd() * (lane.z1 - lane.z0 - 2), 0.8 + rnd() * 1.6, i);
+    for (let i = 0; i < n; i++) addPuddle(lane.x0 + 1 + rnd() * (lane.x1 - lane.x0 - 2), floorY + 0.008, lane.z0 + 1 + rnd() * (lane.z1 - lane.z0 - 2), 0.8 + rnd() * 1.6, i);
   }
+
   yield;
 
   // ---- buildings --------------------------------------------------------
@@ -286,6 +291,7 @@ export function* buildStreet(level: LevelDef, at: Placement, opts: { seed: numbe
   const floors = new MeshBatcher();
   const windowParts = new MeshBatcher();
   const own: THREE.Material[] = [];
+  if (underground) root.add(metroDecor(level, glows, own));
   for (const b of level.buildings) {
     const bottom = b.interior ? b.interior.floorHeight + 0.3 : b.y0;
     // The street face is a separate plane with window openings; the masonry box starts

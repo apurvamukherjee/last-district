@@ -39,6 +39,8 @@ export const OUTFITS: Record<string, Outfit> = {
   marta: { skin: '#e4bca0', top: '#3a3248', bottom: '#2a2a30', shoes: '#1a1510', hair: '#9a9088', hairStyle: 'bun', topKind: 'wool', coat: true, inner: '#d8d0c0' },
   della: { skin: '#7a4e36', top: '#6a2a52', bottom: '#22252c', shoes: '#141414', hair: '#140e0a', hat: '#2a2a2e', hatStyle: 'beanie', topKind: 'leather', inner: '#e0b040' },
   // Kestrel Security: navy work jackets with a pale shoulder stripe read from a distance.
+  copA: { skin: '#c99878', top: '#1b2436', bottom: '#1b2436', shoes: '#0c0c0c', hair: '#2a1d12', hat: '#141a28', hatStyle: 'cap', topKind: 'leather', inner: '#8fa3c0' },
+  copB: { skin: '#6a4430', top: '#1b2436', bottom: '#1b2436', shoes: '#0c0c0c', hair: '#0c0a08', hairStyle: 'buzz', hat: '#141a28', hatStyle: 'cap', topKind: 'wool', coat: true, inner: '#8fa3c0' },
   kestrelA: { skin: '#d4a484', top: '#1c2a44', bottom: '#1c2230', shoes: '#101010', hair: '#2a1d12', hat: '#1c2a44', hatStyle: 'cap', topKind: 'canvas', inner: '#9aa8b8' },
   kestrelB: { skin: '#6a4430', top: '#1c2a44', bottom: '#1c2230', shoes: '#101010', hair: '#0c0a08', hairStyle: 'buzz', topKind: 'canvas', coat: true, inner: '#9aa8b8' },
   civA: { skin: '#e0b496', top: '#6b5a44', bottom: '#2c2c30', shoes: '#2a1d14', hair: '#7a4a28', hairStyle: 'bun', topKind: 'wool', coat: true, inner: '#9a2a2a' },
@@ -555,6 +557,12 @@ function weaponModel(id: string, mats: CharacterMaterials): THREE.Object3D {
       parts.add('metal', cyl(0.011, 0.62, 8), 0, 0.27, 0);
       parts.add('metal', new THREE.TorusGeometry(0.035, 0.011, 6, 10, Math.PI * 0.9), 0.035, 0.58, 0, 0, 0, 0);
       parts.add('metal', box(0.03, 0.006, 0.02), -0.008, -0.045, 0, 0, 0, 0.5);
+      break;
+    }
+    case 'nightstick_npc': {
+      // Side-handle baton: black polycarbonate with a short grip at right angles.
+      parts.add('belt', cyl(0.016, 0.6, 10), 0, 0.26, 0);
+      parts.add('belt', cyl(0.014, 0.12, 8), 0.06, 0.06, 0, 0, 0, Math.PI / 2);
       break;
     }
     case 'pipe_npc': {

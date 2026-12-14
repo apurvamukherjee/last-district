@@ -145,6 +145,9 @@ export class Input {
   }
 
   /** Actions for one simulation step. Latched presses are cleared once read. */
+  /** Throttle from the last actions() call, for the engine sound. */
+  lastThrottle = 0;
+
   actions(): Actions {
     if (!this.enabled) return NO_ACTIONS;
     const k = (c: string) => this.keys.has(c);
@@ -192,6 +195,7 @@ export class Input {
       if (pressed(9)) this.onPause();
       this.prevPad = new Set(pad.buttons.flatMap((x, i) => (x.pressed ? [i] : [])));
     }
+    this.lastThrottle = a.throttle;
     const len = Math.hypot(a.moveX, a.moveZ);
     if (len > 1) {
       a.moveX /= len;

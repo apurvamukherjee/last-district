@@ -239,6 +239,47 @@ export function addProp(batch: MeshBatcher, p: PropDef): void {
       part('lampface', box(0.26, 0.18, 0.01), 0, 1.83, 0.115, 0, 0.5);
       break;
     }
+    case 'cablereel': {
+      // A wooden cable drum on its side, wound with black armoured cable, Kestrel's tag on the flange.
+      for (const z of [-0.55, 0.55]) part('wood', new THREE.CylinderGeometry(0.72, 0.72, 0.06, 24).rotateX(Math.PI / 2), 0, 0.72, z);
+      part('tyre', new THREE.CylinderGeometry(0.55, 0.55, 1.04, 24).rotateX(Math.PI / 2), 0, 0.72, 0);
+      for (let i = 0; i < 6; i++) part('tyre', new THREE.TorusGeometry(0.56, 0.035, 6, 24), 0, 0.72, -0.45 + i * 0.18);
+      part('metal', new THREE.CylinderGeometry(0.1, 0.1, 1.2, 10).rotateX(Math.PI / 2), 0, 0.72, 0);
+      part('paint:#1d3c6e', box(0.3, 0.16, 0.01), 0.2, 0.95, 0.59);
+      part('tyre', new THREE.CylinderGeometry(0.035, 0.035, 1.4, 6).rotateZ(Math.PI / 2 - 0.2), 0.9, 0.2, 0.2);
+      break;
+    }
+    case 'metrocar': {
+      // A dead Line 2 car, 16 m of ribbed stainless steel with a red stripe and dark windows.
+      part('chrome', box(16, 2.5, 2.8), 0, 1.75, 0);
+      part('paint:#8a1c1c', box(16.02, 0.22, 2.82), 0, 1.15, 0);
+      part('glass', box(15.2, 0.85, 2.84), 0, 2.15, 0);
+      part('trim', box(16.04, 0.42, 2.6), 0, 0.42, 0);
+      for (const z of [1.41, -1.41]) {
+        for (const x of [-5.4, -1.8, 1.8, 5.4]) part('trim', box(1.3, 2.0, 0.02), x, 1.6, z);
+        for (let x = -7.6; x <= 7.6; x += 0.4) part('metal', box(0.03, 0.55, 0.02), x, 0.82, z * 1.002);
+      }
+      for (const x of [8.01, -8.01]) part('glass', box(0.02, 0.8, 1.6), x, 2.15, 0);
+      part('metal', box(15.6, 0.12, 2.4), 0, 3.05, 0);
+      for (const x of [-5.6, 5.6]) for (const z of [-0.72, 0.72]) part('tyre', new THREE.CylinderGeometry(0.4, 0.4, 0.14, 14).rotateX(Math.PI / 2), x, 0.4, z);
+      break;
+    }
+    case 'metroentrance': {
+      // An open stair head: railings on three sides, a lit station sign on posts, steps into the dark.
+      part('concrete', box(4.6, 0.2, 4.4), 0, 0.1, 0);
+      part('grille', box(4.0, 0.02, 4.0), 0, 0.205, 0);
+      for (let i = 0; i < 6; i++) part('concrete', box(4.0, 0.03, 0.12), 0, 0.22, 1.7 - i * 0.62);
+      for (const x of [-2.3, 2.3]) {
+        part('metal', box(0.06, 0.06, 4.4), x, 1.1, 0);
+        for (let z = -2.1; z <= 2.1; z += 0.7) part('metal', box(0.05, 1.1, 0.05), x, 0.55, z);
+        part('metal', box(0.12, 3.2, 0.12), x, 1.6, 2.1);
+      }
+      part('metal', box(4.66, 0.06, 0.06), 0, 1.1, -2.2);
+      for (let x = -2.1; x <= 2.1; x += 0.7) part('metal', box(0.05, 1.1, 0.05), x, 0.55, -2.2);
+      part('paint:#1e3d63', box(4.0, 0.6, 0.1), 0, 3.0, 2.1);
+      part('metrosign', box(3.8, 0.46, 0.02), 0, 3.0, 2.04);
+      break;
+    }
     case 'shelf': {
       part('metal', box(2.4, 0.05, 0.5), 0, 0.3, 0);
       part('metal', box(2.4, 0.05, 0.5), 0, 1.0, 0);
