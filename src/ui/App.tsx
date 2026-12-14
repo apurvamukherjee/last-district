@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import {
   bag,
   debug,
@@ -29,13 +29,16 @@ export interface UiActions {
   buyItem(id: string): void;
   sellItem(id: string): void;
   closeBag(): void;
+  closeMap(): void;
+  /** Draws the minimap into the HUD's canvas, or the full map into the map screen's. */
+  drawMap(canvas: HTMLCanvasElement, full: boolean): void;
 }
 
 export function App({ actions }: { actions: UiActions }) {
   const s = screen.value;
   return (
     <div class="ui">
-      {(s === 'playing' || s === 'paused' || s === 'bag') && <Hud />}
+      {(s === 'playing' || s === 'paused' || s === 'bag') && <Hud actions={actions} />}
       {s === 'playing' && !locked.value && (
         <div class="click-to-play" onClick={() => actions.resume()}>
           Click to take control
@@ -47,6 +50,7 @@ export function App({ actions }: { actions: UiActions }) {
       {s === 'menu' && <MainMenu actions={actions} />}
       {s === 'paused' && <PauseMenu actions={actions} />}
       {s === 'bag' && <BagScreen actions={actions} />}
+      {s === 'map' && <MapScreen actions={actions} />}
       {s === 'dead' && <DeathScreen actions={actions} />}
       {s === 'complete' && <Results actions={actions} />}
       {s === 'error' && <ErrorScreen />}
@@ -174,6 +178,7 @@ function Controls() {
     ['Use a medkit', 'H', 'Left bumper'],
     ['Eat, drink or bandage', 'G', 'D-pad down'],
     ['Bag', 'Tab', 'View'],
+    ['Map', 'M', 'Touchpad'],
     ['Pause', 'Esc', 'Start'],
     ['Performance overlay', 'F3', ''],
   ];
@@ -252,12 +257,68 @@ function Btn({ onClick, children }: { onClick: () => void; children: preact.Comp
   );
 }
 
-function Hud() {
+function Minimap({ actions }: { actions: UiActions }) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  // Redrawn with every HUD update.
+  const h = hud.value;
+  useEffect(() => {
+    if (ref.current) actions.drawMap(ref.current, false);
+  }, [h]);
+  return <canvas ref={ref} class="minimap" width={360} height={360} />;
+}
+
+function MapScreen({ actions }: { actions: UiActions }) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    const draw = () => {
+      const c = ref.current;
+      if (!c) return;
+      const r = c.getBoundingClientRect();
+      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      c.width = Math.round(r.width * dpr);
+      c.height = Math.round(r.height * dpr);
+      actions.drawMap(c, true);
+    };
+    draw();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.code === 'Escape' || e.code === 'KeyM') {
+        e.preventDefault();
+        actions.closeMap();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('resize', draw);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('resize', draw);
+    };
+  }, []);
+  return (
+    <div class="screen dim map-screen">
+      <div class="map-head">
+        <div class="kicker">KETTLE ROW · PORT CALDER</div>
+        <div class="muted">M or Esc to close</div>
+      </div>
+      <canvas ref={ref} class="map-canvas" />
+      <div class="map-key">
+        <span><i class="k-you" /> You</span>
+        <span><i class="k-obj" /> Objective</span>
+        <span><i class="k-shop" /> Shop</span>
+        <span><i class="k-metro" /> Metro</span>
+        <span><i class="k-threat" /> Hunting you</span>
+      </div>
+      <button class="btn map-close" onClick={actions.closeMap}>Back to the street</button>
+    </div>
+  );
+}
+
+function Hud({ actions }: { actions: UiActions }) {
   const h = hud.value;
   if (!h) return null;
   const marker = h.marker;
   return (
     <div class="hud">
+      <Minimap actions={actions} />
       <div class={`vitals ${h.lowHealth ? 'low' : ''}`}>
         <Bar label="HEALTH" value={h.health} cls="hp" />
         <Bar label="STAMINA" value={h.stamina} cls="st" />

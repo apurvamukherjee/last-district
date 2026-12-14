@@ -24,6 +24,8 @@ export class Input {
   onDebug: () => void = () => {};
   /** Tab or the gamepad's view button: open the bag. */
   onBag: () => void = () => {};
+  /** M or the gamepad's touchpad: open the full map. */
+  onMap: () => void = () => {};
   enabled = false;
 
   constructor(private readonly target: HTMLElement) {
@@ -81,6 +83,10 @@ export class Input {
     if (['Space', 'Tab', 'AltLeft'].includes(e.code)) e.preventDefault();
     if (e.code === 'Tab' && down && !e.repeat) {
       this.onBag();
+      return;
+    }
+    if (e.code === 'KeyM' && down && !e.repeat) {
+      this.onMap();
       return;
     }
     if (down && !e.repeat) {
@@ -171,6 +177,7 @@ export class Input {
       if (pressed(13)) this.latched.add('usePressed');
       if (pressed(11)) this.latched.add('dodgePressed');
       if (pressed(8)) this.onBag();
+      if (pressed(17)) this.onMap();
       if (pressed(9)) this.onPause();
       this.prevPad = new Set(pad.buttons.flatMap((x, i) => (x.pressed ? [i] : [])));
     }

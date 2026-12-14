@@ -34,6 +34,13 @@ export const OUTFITS: Record<string, Outfit> = {
   crewA: { skin: '#c99878', top: '#1f2126', bottom: '#2f3b4f', shoes: '#141414', hair: '#2a1d12', hat: '#24262a', hatStyle: 'cap', topKind: 'leather', stubble: true, inner: '#3a3a3a' },
   crewB: { skin: '#8a5a3e', top: '#4f2a2a', bottom: '#2a2a2a', shoes: '#151515', hair: '#0f0c0a', hairStyle: 'buzz', topKind: 'knit', coat: true },
   crewC: { skin: '#d6a888', top: '#2b3d2b', bottom: '#3a332a', shoes: '#1a1510', hair: '#3b2a1c', hat: '#5a4a2a', hatStyle: 'beanie', topKind: 'canvas', stubble: true, inner: '#6a5a40' },
+  // People out on Kettle Row: winter coats and work clothes, nobody dressed alike.
+  civA: { skin: '#e0b496', top: '#6b5a44', bottom: '#2c2c30', shoes: '#2a1d14', hair: '#7a4a28', hairStyle: 'bun', topKind: 'wool', coat: true, inner: '#9a2a2a' },
+  civB: { skin: '#5a3a2a', top: '#23304a', bottom: '#3a3530', shoes: '#151515', hair: '#0c0a08', hairStyle: 'buzz', topKind: 'leather', stubble: true, inner: '#c8c2b4' },
+  civC: { skin: '#c48c6a', top: '#8a6a2e', bottom: '#30343c', shoes: '#3a2a1c', hair: '#2a1d12', hat: '#3a4a5a', hatStyle: 'beanie', topKind: 'canvas', inner: '#4a4a4a' },
+  civD: { skin: '#f0c8a8', top: '#3a3a3e', bottom: '#4a3a30', shoes: '#1a1510', hair: '#b8b0a4', topKind: 'wool', coat: true, inner: '#5a6a4a' },
+  civE: { skin: '#9a6a4a', top: '#5a2a3a', bottom: '#22252c', shoes: '#141414', hair: '#1a120c', hairStyle: 'bun', topKind: 'knit', inner: '#d8c8a0' },
+  civF: { skin: '#b88a6a', top: '#2a4038', bottom: '#2a2a2e', shoes: '#241a12', hair: '#4a3020', hat: '#7a2a24', hatStyle: 'cap', topKind: 'canvas', stubble: true, inner: '#8a8578' },
 };
 
 export interface CharacterPose {

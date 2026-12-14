@@ -6,6 +6,7 @@ import type { GameEvent } from '../core/events';
 import { Layer } from '../physics/PhysicsWorld';
 import { PLAYER_ID, shoulderPivot, type Game } from '../sim/game';
 import { CharacterMaterials, CharacterVisual, OUTFITS } from './character';
+import { PED_OUTFITS } from '../sim/pedestrians';
 import { WEAPONS } from '../content/weapons';
 import { WINDUP } from '../sim/enemies';
 import type { Enemy } from '../sim/types';
@@ -47,6 +48,9 @@ export class View {
   private game!: Game;
   private mats = new CharacterMaterials();
   private chars = new Map<string, CharacterVisual>();
+  /** Pedestrian figures in use, and spare ones by outfit, built up front so nobody pops in with a stall. */
+  private peds = new Map<string, { c: CharacterVisual; outfit: string }>();
+  private pedPool = new Map<string, CharacterVisual[]>();
   private effects = new Effects();
   private rain = new Rain();
   private moon = new THREE.DirectionalLight('#8aa3d6', 1.1);
@@ -160,12 +164,28 @@ export class View {
     this.city.prime(game.player.pos.x, game.player.pos.z);
     if (this.game !== game) {
       this.game = game;
+      // A new game brings a new crowd: hand every figure back to the pool.
+      for (const v of this.peds.values()) {
+        v.c.root.visible = false;
+        this.pedPool.get(v.outfit)?.push(v.c);
+      }
+      this.peds.clear();
       game.events.on((e) => this.onEvent(e));
     }
     this.syncCharacters();
   }
 
   private buildStatic(game: Game): void {
+    for (const o of PED_OUTFITS) {
+      const list: CharacterVisual[] = [];
+      for (let i = 0; i < 3; i++) {
+        const c = new CharacterVisual(OUTFITS[o]!, this.mats);
+        c.root.visible = false;
+        this.scene.add(c.root);
+        list.push(c);
+      }
+      this.pedPool.set(o, list);
+    }
     for (const n of game.level.npcs) {
       const c = new CharacterVisual(OUTFITS[n.outfit] ?? OUTFITS.ruth!, this.mats);
       c.root.position.set(n.pos.x, n.pos.y, n.pos.z);
@@ -308,6 +328,7 @@ export class View {
         dt,
       );
     }
+    this.updatePeds(alpha, dt);
     // Ruth idles; she turns toward the player when close.
     for (const n of g.level.npcs) {
       const c = this.chars.get(n.id);
@@ -414,6 +435,31 @@ export class View {
   stats(): { drawCalls: number; triangles: number } {
     const r = this.renderer.info.render;
     return { drawCalls: r.drawCalls, triangles: r.triangles };
+  }
+
+  private updatePeds(alpha: number, dt: number): void {
+    const crowd = this.game.crowd;
+    const live = new Set<string>();
+    for (const p of crowd.peds) {
+      live.add(p.id);
+      let c = this.peds.get(p.id)?.c;
+      if (!c) {
+        c = this.pedPool.get(p.outfit)?.pop();
+        if (!c) continue;
+        this.peds.set(p.id, { c, outfit: p.outfit });
+      }
+      const pos = lerpV(p.prevPos, p.pos, alpha);
+      c.root.visible = true;
+      c.root.position.set(pos.x, pos.y, pos.z);
+      c.root.rotation.y = p.prevYaw + angleDelta(p.prevYaw, p.yaw) * alpha;
+      c.update({ speed: p.speed, grounded: true, crouching: false, aiming: false, aimPitch: 0, weapon: null, swing: -1, sinceHit: 9, dead: false, sinceDeath: 0, recoil: 0 }, dt);
+    }
+    for (const [id, v] of this.peds) {
+      if (live.has(id)) continue;
+      v.c.root.visible = false;
+      this.peds.delete(id);
+      this.pedPool.get(v.outfit)?.push(v.c);
+    }
   }
 }
 

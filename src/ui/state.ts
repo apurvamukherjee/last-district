@@ -1,6 +1,6 @@
 import { signal } from '@preact/signals';
 
-export type Screen = 'loading' | 'menu' | 'playing' | 'paused' | 'bag' | 'dead' | 'complete' | 'error';
+export type Screen = 'loading' | 'menu' | 'playing' | 'paused' | 'bag' | 'map' | 'dead' | 'complete' | 'error';
 export type Panel = null | 'controls' | 'settings';
 
 export interface Settings {

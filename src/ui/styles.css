@@ -111,3 +111,18 @@ html, body { margin: 0; height: 100%; background: #07080b; overflow: hidden; }
 .mini:disabled { opacity: 0.35; cursor: default; }
 .bag-msg { min-height: 1.2em; font-size: 13px; }
 .ammo.small { font-size: 12px; letter-spacing: 0.2em; color: var(--amber); }
+
+/* Minimap and full map */
+.minimap { position: absolute; right: 26px; top: 58px; width: 180px; height: 180px; border-radius: 50%; box-shadow: 0 2px 14px rgba(0, 0, 0, 0.6); opacity: 0.92; }
+.map-screen { flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 26px; box-sizing: border-box; pointer-events: auto; background: rgba(4, 5, 8, 0.9); }
+.map-head { width: min(92vw, 1500px); display: flex; justify-content: space-between; align-items: baseline; font-family: var(--mono); font-size: 12px; }
+.map-canvas { width: min(92vw, 1500px); height: min(72vh, 960px); background: #121316; border: 1px solid rgba(255, 255, 255, 0.08); }
+.map-key { display: flex; gap: 22px; font-family: var(--mono); font-size: 11px; letter-spacing: 0.1em; color: var(--muted); text-transform: uppercase; }
+.map-key span { display: flex; align-items: center; gap: 7px; }
+.map-key i { display: inline-block; width: 10px; height: 10px; }
+.k-you { background: #fff; clip-path: polygon(50% 0, 100% 100%, 50% 75%, 0 100%); }
+.k-obj { background: var(--amber); transform: rotate(45deg) scale(0.8); }
+.k-shop { background: #c9b48a; border-radius: 50%; }
+.k-metro { background: #2f5d8a; }
+.k-threat { background: #d8483a; border-radius: 50%; }
+.map-close { align-self: center; }

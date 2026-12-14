@@ -14,6 +14,8 @@ import { IdbSaveStore, MemorySaveStore, type SaveStore } from './save/SaveStore'
 import { Game, PLAYER_ID } from './sim/game';
 import type { Snapshot } from './sim/types';
 import { App, type UiActions } from './ui/App';
+import { StreetMap, type MapView } from './ui/map';
+import { buildDistrict } from './content/district';
 import {
   bag,
   debug,
@@ -212,6 +214,26 @@ function refreshBag(message = ''): void {
   };
 }
 
+let streetMap: StreetMap | null = null;
+
+function mapView(g: Game): MapView {
+  const m = g.mission.done ? null : g.mission.step?.marker;
+  return {
+    player: g.player.pos,
+    yaw: g.player.aimYaw,
+    objective: m ? { x: m.x, z: m.z } : null,
+    threats: g.enemies.filter((e) => e.state === 'combat').map((e) => e.pos),
+  };
+}
+
+function openMap(): void {
+  if (!game || screen.value !== 'playing') return;
+  screen.value = 'map';
+  input.enabled = false;
+  input.unlock();
+  input.clear();
+}
+
 function openBag(shop: string | null): void {
   if (!game || screen.value !== 'playing') return;
   bagShop = shop;
@@ -289,6 +311,17 @@ const actions: UiActions = {
     const r = game.sell(bagShop, id);
     refreshBag(r.ok ? `Sold ${item(id).name}.` : TRADE_REASON[r.reason]);
   },
+  closeMap() {
+    if (screen.value === 'map') play();
+  },
+  drawMap(canvas: HTMLCanvasElement, full: boolean) {
+    if (!game) return;
+    streetMap ??= new StreetMap(game.world, game.level.id === 'district' ? buildDistrict().cores : []);
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    if (full) streetMap.drawFull(ctx, mapView(game));
+    else streetMap.drawMini(ctx, mapView(game), 75);
+  },
   closeBag() {
     if (screen.value !== 'bag') return;
     bag.value = null;
@@ -305,8 +338,9 @@ const actions: UiActions = {
 };
 
 input.onBag = () => openBag(null);
+input.onMap = openMap;
 input.onPause = () => {
-  if (screen.value === 'bag') return;
+  if (screen.value === 'bag' || screen.value === 'map') return;
   if (screen.value !== 'playing') {
     if (screen.value === 'paused') actions.resume();
     return;

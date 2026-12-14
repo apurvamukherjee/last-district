@@ -1,3 +1,4 @@
+import { Crowd } from './pedestrians';
 import { EventQueue } from '../core/events';
 import {
   angleDelta,
@@ -112,6 +113,7 @@ export class Game implements MissionHost {
 
   readonly level: LevelDef;
   readonly clock: WorldClock;
+  readonly crowd: Crowd;
 
   constructor(
     readonly world: GameWorld,
@@ -131,6 +133,7 @@ export class Game implements MissionHost {
     this.nav = NavGraph.build(level.nav, physics);
     this.cover = buildCoverPoints(level, physics);
     this.player = this.freshPlayer();
+    this.crowd = new Crowd(world.ground.rects, world.boxes, (opts.seed ?? 1994) + 7);
     physics.addCharacter(PLAYER_ID, this.player.pos, PLAYER_RADIUS, PLAYER_HALF_HEIGHT);
     this.mission = new MissionRunner(missionDef, this);
   }
@@ -204,6 +207,7 @@ export class Game implements MissionHost {
     if (this.status === 'playing') this.clock.step(dt);
     if (this.status === 'playing') this.updatePlayer(dt, a);
     for (const e of this.enemies) updateEnemy(this, e, dt);
+    if (this.status === 'playing') this.crowd.update(dt, p.pos, { daylight: this.clock.daylight, rain: this.clock.weather.rain });
     if (this.status === 'playing') this.mission.update();
     this.refreshObjective();
     this.physics.step(dt);
@@ -434,6 +438,7 @@ export class Game implements MissionHost {
     }
     // One report per trigger pull; extra pellets only draw their tracer.
     this.events.emit({ type: 'shot', shooter, from, to, hit: hitChar, weapon: weaponId, pellet: extraPellet });
+    if (!extraPellet) this.crowd.scare(from, 45);
     return hitChar;
   }
 
