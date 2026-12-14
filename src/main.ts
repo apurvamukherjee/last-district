@@ -1,7 +1,7 @@
 import { render, h } from 'preact';
 import type { GameEvent } from './core/events';
 import { FixedStepLoop, STEP } from './core/loop';
-import { FIRST_NIGHT } from './content/firstNight';
+import { CHAPTER_1 } from './content/chapter1';
 import { getDistrictWorld } from './sim/world';
 import { weapon } from './content/weapons';
 import { CARRY_LIMIT, item, SHOPS } from './content/items';
@@ -51,7 +51,7 @@ let lineId = 0;
 let hitId = 0;
 
 function newGame(): Game {
-  const g = new Game(getDistrictWorld(), FIRST_NIGHT, new RapierPhysicsWorld(), {
+  const g = new Game(getDistrictWorld(), CHAPTER_1, new RapierPhysicsWorld(), {
     difficulty: DIFFICULTY[settings.value.difficulty],
     onCheckpoint: (s) => {
       void store.write('checkpoint', s).then(() => (hasSave.value = true));
@@ -96,6 +96,18 @@ function onGameEvent(e: GameEvent): void {
       break;
     case 'notice':
       showToast(e.text);
+      break;
+    case 'missionPassed':
+      showToast(`MISSION COMPLETE · ${e.title}`);
+      break;
+    case 'jobStarted':
+      showToast(`NEW JOB · ${e.title}`);
+      break;
+    case 'jobDone':
+      showToast(`JOB DONE · ${e.title}`);
+      break;
+    case 'slept':
+      showToast(`You slept until ${e.until}. Saved.`);
       break;
     case 'shop':
       openBag(e.shop);
@@ -217,12 +229,14 @@ function refreshBag(message = ''): void {
 let streetMap: StreetMap | null = null;
 
 function mapView(g: Game): MapView {
-  const m = g.mission.done ? null : g.mission.step?.marker;
+  const m = g.objectiveMarker();
   return {
     player: g.player.pos,
     yaw: g.player.aimYaw,
     objective: m ? { x: m.x, z: m.z } : null,
     threats: g.enemies.filter((e) => e.state === 'combat').map((e) => e.pos),
+    jobs: g.jobs().flatMap((j) => (j.marker ? [j.marker] : [])),
+    offers: g.jobOffers().map((o) => o.pos),
   };
 }
 
@@ -405,10 +419,9 @@ function backendName(): string {
 function updateHud(g: Game): void {
   const p = g.player;
   const w = p.current ? weapon(p.current) : null;
-  const step = g.mission.step;
+  const m = g.objectiveMarker();
   let marker = null;
-  if (step?.marker && !g.mission.done) {
-    const m = step.marker;
+  if (m) {
     const pr = view.project(m);
     const W = canvas.clientWidth;
     const H = canvas.clientHeight;
@@ -440,7 +453,9 @@ function updateHud(g: Game): void {
     reloading: p.reloadTimer > 0,
     medkits: p.medkits,
     healing: p.healLeft > 0,
+    mission: g.mission.def.title,
     objective: g.objective,
+    jobs: g.jobs().map((j) => ({ title: j.title, objective: j.objective })),
     prompt: g.interactPrompt(),
     spread: (spreadDeg * Math.PI) / 180 / Math.tan(((view.camera.fov / 2) * Math.PI) / 180) * (canvas.clientHeight / 2) + 3,
     aiming: p.aiming,

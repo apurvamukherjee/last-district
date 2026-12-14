@@ -125,4 +125,8 @@ html, body { margin: 0; height: 100%; background: #07080b; overflow: hidden; }
 .k-shop { background: #c9b48a; border-radius: 50%; }
 .k-metro { background: #2f5d8a; }
 .k-threat { background: #d8483a; border-radius: 50%; }
+.k-job { border: 2px solid #7fd0c0; transform: rotate(45deg) scale(0.75); box-sizing: border-box; }
+.k-offer { background: #7fd0c0; border-radius: 50%; }
+.objective .job { margin-top: 10px; font-size: 15px; color: #cfe9e3; }
+.objective .job .kicker { color: #7fd0c0; }
 .map-close { align-self: center; }

@@ -1,4 +1,7 @@
 import { FIRST_NIGHT } from '../src/content/firstNight';
+import { CHAPTER_1 } from '../src/content/chapter1';
+import { segmentById } from '../src/content/district';
+import { toWorld } from '../src/content/placement';
 import { getDistrictWorld } from '../src/sim/world';
 import { initRapier, RapierPhysicsWorld } from '../src/physics/rapierWorld';
 import { Game, type GameOptions } from '../src/sim/game';
@@ -36,4 +39,28 @@ export function interact(g: Game, id: string, hold = 0): void {
     run(g, 1 / 60, { interact: true, interactPressed: true });
     run(g, 0.1);
   }
+}
+
+/** A game playing Chapter 1, as the real game does. */
+export async function newChapter(opts: GameOptions = {}): Promise<Game> {
+  await initRapier();
+  const g = new Game(getDistrictWorld(), CHAPTER_1, new RapierPhysicsWorld(), opts);
+  g.start();
+  return g;
+}
+
+/** World position of a point given in a street segment's own frame. */
+export function onSegment(segment: string, x: number, z: number): { x: number; z: number } {
+  const s = segmentById(segment)!;
+  const w = toWorld(s.at, { x, y: 0, z });
+  return { x: w.x, z: w.z };
+}
+
+/** Kills every member of an enemy group still standing. */
+export function defeat(g: Game, group: string): void {
+  for (const e of g.enemies) {
+    if (e.group !== group || e.state === 'dead') continue;
+    g.damageCharacter(e.id, 500, g.player.pos, { ...e.pos, y: e.pos.y + 1.2 }, 'player');
+  }
+  run(g, 0.1);
 }

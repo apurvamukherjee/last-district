@@ -88,6 +88,12 @@ export const PropSchema = z.object({
     'bus',
     'pillar',
     'shelf',
+    'cot',
+    'generator',
+    'metrogate',
+    'board',
+    'radiodesk',
+    'cabinet',
   ]),
   pos: vec3,
   rotY: z.number().default(0),
@@ -118,6 +124,11 @@ export const InteractableSchema = z.object({
   prompt: z.string(),
   /** Seconds the key must be held; 0 means a tap. */
   hold: z.number().nonnegative().default(0),
+  /** Only there once this flag is set, and gone once `hideIf` is. */
+  showIf: z.string().optional(),
+  hideIf: z.string().optional(),
+  /** Always usable (when shown), not only as a mission target: a bed to sleep in. */
+  use: z.enum(['sleep']).optional(),
 });
 
 export const PickupSchema = z.object({
@@ -195,7 +206,18 @@ export const LevelSchema = z.object({
   interactables: z.array(InteractableSchema),
   pickups: z.array(PickupSchema),
   spawns: z.array(SpawnSchema),
-  npcs: z.array(z.object({ id: z.string(), name: z.string(), pos: vec3, yaw: z.number(), outfit: z.string() })),
+  npcs: z.array(
+    z.object({
+      id: z.string(),
+      name: z.string(),
+      pos: vec3,
+      yaw: z.number(),
+      outfit: z.string(),
+      /** Only there once this flag is set, and gone once `hideIf` is. */
+      showIf: z.string().optional(),
+      hideIf: z.string().optional(),
+    }),
+  ),
   /** Hand-placed navigation points; links between them are found at load time with ray checks. */
   nav: z.array(vec3),
   /** Named areas the mission can test the player against. */
@@ -220,13 +242,26 @@ const Action = z.discriminatedUnion('type', [
   z.object({ type: z.literal('giveWeapon'), weapon: z.string(), ammo: z.number().int().nonnegative().default(0) }),
   z.object({ type: z.literal('spawnGroup'), group: z.string() }),
   z.object({ type: z.literal('setFlag'), flag: z.string() }),
+  z.object({ type: z.literal('giveItem'), item: z.string(), n: z.number().int().positive().default(1) }),
+  z.object({ type: z.literal('takeItem'), item: z.string(), n: z.number().int().positive().default(1) }),
+  z.object({ type: z.literal('giveCash'), amount: z.number().int().positive() }),
 ]);
 export type MissionAction = z.infer<typeof Action>;
 
 const Condition = z.discriminatedUnion('type', [
-  z.object({ type: z.literal('interact'), target: z.string() }),
+  z.object({
+    type: z.literal('interact'),
+    target: z.string(),
+    /** Items the player must carry for the interaction to count, as for a delivery. */
+    needs: z.object({ item: z.string(), n: z.number().int().positive().default(1) }).optional(),
+  }),
   z.object({ type: z.literal('reach'), zone: z.string() }),
   z.object({ type: z.literal('defeatGroup'), group: z.string() }),
+  /** A flag is set; the game sets `did:ate`, `did:bought`, `did:searched` and `did:slept` itself. */
+  z.object({ type: z.literal('flag'), flag: z.string() }),
+  z.object({ type: z.literal('haveItem'), item: z.string(), n: z.number().int().positive().default(1) }),
+  /** The time of day is inside a window of game minutes; `from` after `to` wraps past midnight. */
+  z.object({ type: z.literal('time'), from: z.number(), to: z.number() }),
 ]);
 export type MissionCondition = z.infer<typeof Condition>;
 
@@ -234,6 +269,11 @@ export const MissionSchema = z.object({
   id: z.string(),
   title: z.string(),
   briefing: z.string(),
+  /** Side jobs: the interactable that offers the job, and the flags needed before it is offered. */
+  giver: z.string().optional(),
+  requires: z.array(z.string()).default([]),
+  /** What the giver says when the job starts. */
+  offer: z.object({ speaker: z.string(), lines: z.array(z.string()) }).optional(),
   steps: z
     .array(
       z.object({

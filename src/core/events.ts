@@ -21,6 +21,11 @@ export type GameEvent =
   | { type: 'checkpoint' }
   | { type: 'lights'; restored: boolean }
   | { type: 'missionComplete' }
+  /** One main mission of the chapter done; `next` is the one that starts now. */
+  | { type: 'missionPassed'; title: string; next: string }
+  | { type: 'jobStarted'; title: string }
+  | { type: 'jobDone'; title: string }
+  | { type: 'slept'; until: string }
   | { type: 'playerDied' }
   | { type: 'alert'; who: string }
   | { type: 'footstep'; who: string; at: Vec3; loud: boolean }

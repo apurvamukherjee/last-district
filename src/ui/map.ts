@@ -16,7 +16,7 @@ export interface MapPoint {
 
 export interface MapPin extends MapPoint {
   label: string;
-  kind: 'shop' | 'metro' | 'objective';
+  kind: 'shop' | 'metro' | 'objective' | 'job' | 'offer';
 }
 
 export interface MapView {
@@ -26,6 +26,9 @@ export interface MapView {
   objective: MapPoint | null;
   /** Enemies who are hunting the player, shown so a fight can be read on the minimap. */
   threats: MapPoint[];
+  /** Where side jobs under way point, and people offering a job. */
+  jobs: MapPoint[];
+  offers: MapPoint[];
 }
 
 export class StreetMap {
@@ -123,6 +126,13 @@ export class StreetMap {
       if (Math.hypot(p.x - W / 2, p.y - H / 2) > r - 6) continue;
       drawPin(ctx, p.x, p.y, pin.kind, 1);
     }
+    for (const [list, kind] of [[v.offers, 'offer'], [v.jobs, 'job']] as const) {
+      for (const j of list) {
+        const p = at(j);
+        if (Math.hypot(p.x - W / 2, p.y - H / 2) > r - 8) continue;
+        drawPin(ctx, p.x, p.y, kind, 1);
+      }
+    }
     for (const t of v.threats) {
       const p = at(t);
       if (Math.hypot(p.x - W / 2, p.y - H / 2) > r - 4) continue;
@@ -193,6 +203,14 @@ export class StreetMap {
       ctx.fillStyle = pin.kind === 'metro' ? '#8fb6d8' : '#e9e4da';
       ctx.fillText(pin.label, p.x + 10 * u, p.y);
     }
+    for (const o of v.offers) {
+      const p = at(o);
+      drawPin(ctx, p.x, p.y, 'offer', 1.9 * u);
+    }
+    for (const j of v.jobs) {
+      const p = at(j);
+      drawPin(ctx, p.x, p.y, 'job', 1.9 * u);
+    }
     for (const t of v.threats) {
       const p = at(t);
       ctx.fillStyle = '#d8483a';
@@ -227,6 +245,28 @@ function drawPin(ctx: CanvasRenderingContext2D, x: number, y: number, kind: MapP
     ctx.lineWidth = 1.5;
     ctx.fillRect(-5, -5, 10, 10);
     ctx.strokeRect(-5, -5, 10, 10);
+  } else if (kind === 'job') {
+    // A side job's next step: a hollow diamond, so it never reads as the main objective.
+    ctx.rotate(Math.PI / 4);
+    ctx.strokeStyle = '#000';
+    ctx.lineWidth = 3.5;
+    ctx.strokeRect(-4, -4, 8, 8);
+    ctx.strokeStyle = '#7fd0c0';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(-4, -4, 8, 8);
+  } else if (kind === 'offer') {
+    ctx.fillStyle = '#7fd0c0';
+    ctx.strokeStyle = '#000';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.arc(0, 0, 5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#0d1a18';
+    ctx.font = '800 8px ui-monospace, Menlo, monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('!', 0, 0.5);
   } else if (kind === 'metro') {
     ctx.fillStyle = '#2f5d8a';
     ctx.fillRect(-5, -5, 10, 10);

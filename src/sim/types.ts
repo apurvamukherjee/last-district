@@ -1,6 +1,9 @@
 import type { ClockSnapshot } from './clock';
 import type { Vec3 } from '../core/math';
 
+/** What E acts on: a mission or job step, a job offer, a bed, a loot spot or a shop counter. */
+export type InteractKind = 'mission' | 'job' | 'giver' | 'sleep' | 'loot' | 'store';
+
 /** What the player wants to do this step, read from keyboard, mouse or gamepad. */
 export interface Actions {
   /** Strafe (-1 left .. 1 right) and forward (-1 back .. 1 forward). */
@@ -99,7 +102,7 @@ export interface PlayerState {
   dodgeZ: number;
   interactTarget: string | null;
   /** What the target is: a mission step, a spot to search, or a shop counter. */
-  interactKind: 'mission' | 'loot' | 'store' | null;
+  interactKind: InteractKind | null;
   holdProgress: number;
   stepDistance: number;
   /** Recoil the camera should apply this frame (degrees), consumed by input. */
@@ -164,10 +167,16 @@ export interface Stats {
 }
 
 export interface Snapshot {
-  version: 1;
+  version: 2;
   savedAt: number;
+  /** The chapter, and which of its main missions is being played. */
+  campaignId: string;
+  mainIndex: number;
   missionId: string;
   stepIndex: number;
+  /** Side jobs under way (job id to step) and the ones finished. */
+  sides: Record<string, number>;
+  sidesDone: string[];
   /** True for a checkpoint taken before the step's start actions ran; they run again on load. */
   pendingOnStart: boolean;
   flags: string[];
@@ -195,7 +204,8 @@ export interface Snapshot {
     thirst?: number;
     bleeding?: boolean;
   };
-  enemies: { id: string; pos: Vec3; health: number }[];
+  /** `alerted` false for someone still on patrol; missing in older saves, which kept only fights. */
+  enemies: { id: string; pos: Vec3; health: number; alerted?: boolean }[];
 }
 
 export type GameStatus = 'playing' | 'dead' | 'complete';

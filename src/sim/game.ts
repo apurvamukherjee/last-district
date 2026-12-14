@@ -14,6 +14,7 @@ import {
   type Vec3,
 } from '../core/math';
 import type { LevelDef, MissionAction, MissionDef } from '../content/schemas';
+import { singleMission, type CampaignDef } from '../content/chapter1';
 import { weapon } from '../content/weapons';
 import type { PhysicsWorld } from '../physics/PhysicsWorld';
 import { buildCoverPoints, type CoverPoint } from './cover';
@@ -27,6 +28,9 @@ import { WorldClock } from './clock';
 import { SHOPS } from '../content/items';
 import {
   addItem,
+  HUNGER_RATE,
+  removeItem,
+  THIRST_RATE,
   bestToUse,
   buy,
   LOOT_REFILL_MINUTES,
@@ -50,7 +54,7 @@ import {
   spendStamina,
   tickStamina,
 } from './survival';
-import type { Actions, Enemy, GameStatus, PlayerState, Snapshot, Stats } from './types';
+import type { Actions, Enemy, GameStatus, InteractKind, PlayerState, Snapshot, Stats } from './types';
 
 export const PLAYER_ID = 'player';
 export const PLAYER_RADIUS = 0.32;
@@ -66,6 +70,11 @@ const ACCEL = 18;
 const PICKUP_RADIUS = 1.4;
 /** Seconds to search a container. */
 const SEARCH_TIME = 1.1;
+/** Health a night's sleep gives back. */
+const SLEEP_HEAL = 40;
+
+type Shown = { showIf?: string; hideIf?: string };
+
 /** What the player has on them at the start of the story. */
 const START_PACK = { items: { water: 1, candy: 1 }, cash: 14, hunger: 72, thirst: 64 };
 
@@ -93,7 +102,13 @@ export function shoulderPivot(p: Pick<PlayerState, 'pos' | 'aimYaw' | 'crouching
  */
 export class Game implements MissionHost {
   readonly events = new EventQueue();
-  readonly mission: MissionRunner;
+  /** The main mission being played; replaced by the next one when it finishes. */
+  mission: MissionRunner;
+  readonly campaign: CampaignDef;
+  mainIndex = 0;
+  /** Side jobs under way, by job id, and the ones finished. */
+  sides = new Map<string, MissionRunner>();
+  sidesDone = new Set<string>();
   readonly nav: NavGraph;
   readonly cover: CoverPoint[];
   readonly rand: () => number;
@@ -117,7 +132,7 @@ export class Game implements MissionHost {
 
   constructor(
     readonly world: GameWorld,
-    missionDef: MissionDef,
+    story: CampaignDef | MissionDef,
     readonly physics: PhysicsWorld,
     opts: GameOptions = {},
   ) {
@@ -135,7 +150,8 @@ export class Game implements MissionHost {
     this.player = this.freshPlayer();
     this.crowd = new Crowd(world.ground.rects, world.boxes, (opts.seed ?? 1994) + 7);
     physics.addCharacter(PLAYER_ID, this.player.pos, PLAYER_RADIUS, PLAYER_HALF_HEIGHT);
-    this.mission = new MissionRunner(missionDef, this);
+    this.campaign = 'main' in story ? story : singleMission(story);
+    this.mission = new MissionRunner(this.campaign.main[0]!, this);
   }
 
   start(): void {
@@ -209,6 +225,7 @@ export class Game implements MissionHost {
     for (const e of this.enemies) updateEnemy(this, e, dt);
     if (this.status === 'playing') this.crowd.update(dt, p.pos, { daylight: this.clock.daylight, rain: this.clock.weather.rain });
     if (this.status === 'playing') this.mission.update();
+    if (this.status === 'playing') for (const r of [...this.sides.values()]) r.update();
     this.refreshObjective();
     this.physics.step(dt);
     this.time += dt;
@@ -575,13 +592,16 @@ export class Game implements MissionHost {
     const r = useItem(p, p, id, MAX_HEALTH);
     if (!r.ok) return false;
     if (r.heal) p.healLeft = Math.max(p.healLeft, r.heal);
+    if (r.def.food || r.def.drink) this.flags.add('did:ate');
     this.events.emit({ type: 'used', item: id });
     if (wasBleeding && !p.bleeding) this.events.emit({ type: 'bleeding', on: false });
     return true;
   }
 
   buy(shop: string, id: string): TradeResult {
-    return buy(this.player, shop, this.flags, id);
+    const r = buy(this.player, shop, this.flags, id);
+    if (r.ok) this.flags.add('did:bought');
+    return r;
   }
 
   sell(shop: string, id: string): TradeResult {
@@ -594,20 +614,50 @@ export class Game implements MissionHost {
     return at === undefined || this.clock.total - at >= LOOT_REFILL_MINUTES;
   }
 
+  /** Whether a conditional character or interactable is there right now. */
+  shown(x: Shown): boolean {
+    return (!x.showIf || this.flags.has(x.showIf)) && (!x.hideIf || !this.flags.has(x.hideIf));
+  }
+
+  private interactable(id: string) {
+    return this.level.interactables.find((i) => i.id === id);
+  }
+
+  /** Side jobs whose giver would offer them now. */
+  jobsOnOffer(): MissionDef[] {
+    return this.campaign.sides.filter(
+      (d) => d.giver && !this.sides.has(d.id) && !this.sidesDone.has(d.id) && d.requires.every((f) => this.flags.has(f)),
+    );
+  }
+
   /**
-   * Picks what E acts on: the mission's target first, then the nearest shop counter or spot
-   * to search that the player is facing.
+   * Picks what E acts on: whatever the main mission or a job is waiting on first, then the
+   * nearest job offer, bed, shop counter or spot to search that the player is facing.
    */
-  private findTarget(): { kind: 'mission' | 'loot' | 'store'; id: string; hold: number } | null {
+  private findTarget(): { kind: InteractKind; id: string; hold: number } | null {
     const p = this.player;
     const chest = { x: p.pos.x, y: p.pos.y + 1, z: p.pos.z };
-    const targetId = this.mission.currentTarget();
-    const it = targetId ? this.level.interactables.find((i) => i.id === targetId) : undefined;
-    if (it && dist(chest, it.pos) < it.radius) return { kind: 'mission', id: it.id, hold: it.hold };
+    const wanted: [InteractKind, string | null][] = [
+      ['mission', this.mission.currentTarget()],
+      ...[...this.sides.values()].map((r) => ['job', r.currentTarget()] as [InteractKind, string | null]),
+    ];
+    let step: { kind: InteractKind; id: string; hold: number } | null = null;
+    let stepDist = Infinity;
+    for (const [kind, id] of wanted) {
+      const it = id ? this.interactable(id) : undefined;
+      if (!it || !this.shown(it)) continue;
+      const d = dist(chest, it.pos);
+      if (d < it.radius && d < stepDist) {
+        stepDist = d;
+        step = { kind, id: it.id, hold: it.hold };
+      }
+    }
+    if (step) return step;
+
     const f = { x: Math.sin(p.yaw), z: Math.cos(p.yaw) };
-    let best: { kind: 'loot' | 'store'; id: string; hold: number } | null = null;
+    let best: { kind: InteractKind; id: string; hold: number } | null = null;
     let bestScore = Infinity;
-    const consider = (kind: 'loot' | 'store', id: string, pos: Vec3, radius: number, hold: number) => {
+    const consider = (kind: InteractKind, id: string, pos: Vec3, radius: number, hold: number) => {
       const d = dist(chest, pos);
       if (d > radius) return;
       const dx = pos.x - p.pos.x;
@@ -622,6 +672,11 @@ export class Game implements MissionHost {
         best = { kind, id, hold };
       }
     };
+    for (const job of this.jobsOnOffer()) {
+      const it = this.interactable(job.giver!);
+      if (it && this.shown(it)) consider('giver', it.id, it.pos, it.radius, 0);
+    }
+    for (const it of this.level.interactables) if (it.use === 'sleep' && this.shown(it)) consider('sleep', it.id, it.pos, it.radius, 0);
     for (const s of this.level.stores) consider('store', s.id, s.pos, s.radius, 0);
     for (const l of this.level.loot) if (this.lootReady(l.id)) consider('loot', l.id, l.pos, l.radius, SEARCH_TIME);
     return best;
@@ -647,8 +702,13 @@ export class Game implements MissionHost {
     }
   }
 
-  private activate(kind: 'mission' | 'loot' | 'store', id: string): void {
+  private activate(kind: InteractKind, id: string): void {
     if (kind === 'mission') this.mission.notifyInteract(id);
+    else if (kind === 'job') [...this.sides.values()].find((r) => r.currentTarget() === id)?.notifyInteract(id);
+    else if (kind === 'giver') {
+      const job = this.jobsOnOffer().find((d) => d.giver === id);
+      if (job) this.startJob(job);
+    } else if (kind === 'sleep') this.sleep();
     else if (kind === 'loot') this.search(id);
     else {
       const store = this.level.stores.find((s) => s.id === id)!;
@@ -663,6 +723,7 @@ export class Game implements MissionHost {
     if (!spot || !this.lootReady(id)) return;
     const p = this.player;
     this.searched.set(id, this.clock.total);
+    this.flags.add('did:searched');
     const found = rollLoot(spot.table, this.rand);
     const took: { id: string; n: number }[] = [];
     let leftBehind = 0;
@@ -760,7 +821,141 @@ export class Game implements MissionHost {
         this.flags.add(a.flag);
         if (a.flag === 'lightsRestored') this.events.emit({ type: 'lights', restored: true });
         break;
+      case 'giveItem': {
+        // Story items always go in the bag; leaving one behind would leave the mission stuck.
+        const p = this.player;
+        const fit = addItem(p, a.item, a.n);
+        if (fit < a.n) {
+          p.items[a.item] = (p.items[a.item] ?? 0) + (a.n - fit);
+          this.notice('Your bag is overloaded.');
+        }
+        this.events.emit({ type: 'found', where: '', items: [{ id: a.item, n: a.n }], cash: 0, leftBehind: 0 });
+        break;
+      }
+      case 'takeItem':
+        removeItem(this.player, a.item, a.n);
+        break;
+      case 'giveCash':
+        this.player.cash += a.amount;
+        this.notice(`+$${a.amount}`);
+        break;
     }
+  }
+
+  hasFlag(flag: string): boolean {
+    return this.flags.has(flag);
+  }
+
+  itemCount(id: string): number {
+    return this.player.items[id] ?? 0;
+  }
+
+  minuteOfDay(): number {
+    return this.clock.minute;
+  }
+
+  notice(text: string): void {
+    this.events.emit({ type: 'notice', text });
+  }
+
+  /** Starts a side job: its giver makes the offer and the first step begins. */
+  startJob(def: MissionDef): void {
+    if (this.sides.has(def.id) || this.sidesDone.has(def.id)) return;
+    if (def.offer) this.runAction({ type: 'dialogue', speaker: def.offer.speaker, lines: def.offer.lines });
+    const r = new MissionRunner(def, this.jobHost(def));
+    this.sides.set(def.id, r);
+    this.events.emit({ type: 'jobStarted', title: def.title });
+    r.start();
+  }
+
+  /** A side job runs on the same host as the main mission, but takes no checkpoints of its own. */
+  private jobHost(def: MissionDef): MissionHost {
+    return {
+      runAction: (a) => this.runAction(a),
+      isInZone: (z) => this.isInZone(z),
+      groupRemaining: (g) => this.groupRemaining(g),
+      hasFlag: (f) => this.hasFlag(f),
+      itemCount: (i) => this.itemCount(i),
+      minuteOfDay: () => this.minuteOfDay(),
+      notice: (t) => this.notice(t),
+      checkpoint: () => {},
+      objectiveChanged: () => {},
+      complete: () => {
+        this.sides.delete(def.id);
+        this.sidesDone.add(def.id);
+        this.events.emit({ type: 'jobDone', title: def.title });
+      },
+    };
+  }
+
+  /**
+   * Sleeps on a bed until morning, or until 21:00 if it is already day. Heals, uses up some
+   * food and water, and saves.
+   */
+  sleep(): boolean {
+    if (this.enemies.some((e) => e.state === 'combat')) {
+      this.notice("You can't sleep with them this close.");
+      return false;
+    }
+    const m = this.clock.minute;
+    const until = m >= 20 * 60 || m < 6 * 60 ? 7 * 60 : 21 * 60;
+    const minutes = (until - m + 1440) % 1440 || 1440;
+    const p = this.player;
+    this.clock.skip(minutes);
+    p.hunger = Math.max(0, p.hunger - HUNGER_RATE * minutes * 0.5);
+    p.thirst = Math.max(0, p.thirst - THIRST_RATE * minutes * 0.5);
+    p.health = Math.min(MAX_HEALTH, p.health + SLEEP_HEAL);
+    p.stamina = MAX_STAMINA;
+    this.flags.add('did:slept');
+    this.events.emit({ type: 'slept', until: this.clock.label });
+    const snap = this.snapshot();
+    this.lastCheckpoint = snap;
+    this.onCheckpoint?.(snap);
+    return true;
+  }
+
+  /** Where a mission's current step points: its own marker, or what it waits on. */
+  markerFor(r: MissionRunner): Vec3 | null {
+    const s = r.step;
+    if (r.done || !s) return null;
+    if (s.marker) return s.marker;
+    const c = s.complete;
+    if (c.type === 'interact') {
+      const it = this.interactable(c.target);
+      return it ? { x: it.pos.x, y: it.pos.y + 0.6, z: it.pos.z } : null;
+    }
+    if (c.type === 'reach') {
+      const z = this.level.zones.find((x) => x.id === c.zone);
+      return z ? { x: (z.x0 + z.x1) / 2, y: 1.5, z: (z.z0 + z.z1) / 2 } : null;
+    }
+    if (c.type === 'defeatGroup') {
+      const alive = this.enemies.filter((e) => e.group === c.group && e.state !== 'dead').map((e) => e.pos);
+      const pts = alive.length ? alive : this.level.spawns.filter((x) => x.group === c.group).map((x) => x.pos);
+      if (!pts.length) return null;
+      const n = pts.length;
+      return { x: pts.reduce((a, v) => a + v.x, 0) / n, y: 1.6, z: pts.reduce((a, v) => a + v.z, 0) / n };
+    }
+    return null;
+  }
+
+  /** The main objective's marker, for the HUD and the map. */
+  objectiveMarker(): Vec3 | null {
+    return this.markerFor(this.mission);
+  }
+
+  /** Side jobs under way, for the HUD and the map. */
+  jobs(): { id: string; title: string; objective: string; marker: Vec3 | null }[] {
+    return [...this.sides.values()].map((r) => ({ id: r.def.id, title: r.def.title, objective: r.objectiveText(), marker: this.markerFor(r) }));
+  }
+
+  /** Where people with a job to offer stand. */
+  jobOffers(): { title: string; pos: Vec3 }[] {
+    const out: { title: string; pos: Vec3 }[] = [];
+    for (const d of this.jobsOnOffer()) {
+      const it = this.interactable(d.giver!);
+      if (it && this.shown(it)) out.push({ title: d.title, pos: it.pos });
+    }
+    return out;
   }
 
   isInZone(zone: string): boolean {
@@ -790,6 +985,15 @@ export class Game implements MissionHost {
   }
 
   complete(): void {
+    const done = this.mission.def;
+    const next = this.campaign.main[this.mainIndex + 1];
+    if (next) {
+      this.mainIndex++;
+      this.events.emit({ type: 'missionPassed', title: done.title, next: next.title });
+      this.mission = new MissionRunner(next, this);
+      this.mission.start();
+      return;
+    }
     this.status = 'complete';
     this.events.emit({ type: 'missionComplete' });
   }
@@ -799,10 +1003,14 @@ export class Game implements MissionHost {
   snapshot(pendingOnStart = false, stepIndex = this.mission.stepIndex): Snapshot {
     const p = this.player;
     return {
-      version: 1,
+      version: 2,
       savedAt: Date.now(),
+      campaignId: this.campaign.id,
+      mainIndex: this.mainIndex,
       missionId: this.mission.def.id,
       stepIndex,
+      sides: Object.fromEntries([...this.sides].map(([id, r]) => [id, r.stepIndex])),
+      sidesDone: [...this.sidesDone],
       pendingOnStart,
       flags: [...this.flags],
       time: this.time,
@@ -828,7 +1036,7 @@ export class Game implements MissionHost {
       },
       enemies: pendingOnStart
         ? []
-        : this.enemies.map((e) => ({ id: e.id, pos: copy(e.pos), health: e.state === 'dead' ? 0 : e.health })),
+        : this.enemies.map((e) => ({ id: e.id, pos: copy(e.pos), health: e.state === 'dead' ? 0 : e.health, alerted: e.state !== 'idle' })),
     };
   }
 
@@ -838,7 +1046,8 @@ export class Game implements MissionHost {
   }
 
   restore(s: Snapshot): void {
-    if (s.missionId !== this.mission.def.id) throw new Error(`Save is for mission ${s.missionId}`);
+    const def = this.campaign.main[s.mainIndex];
+    if (s.campaignId !== this.campaign.id || def?.id !== s.missionId) throw new Error(`Save is for ${s.campaignId} / ${s.missionId}`);
     for (const e of this.enemies) this.physics.removeCharacter(e.id);
     this.enemies = [];
     this.flags = new Set(s.flags);
@@ -882,14 +1091,30 @@ export class Game implements MissionHost {
         this.physics.removeCharacter(e.id);
       } else {
         e.health = se.health;
-        e.state = 'combat';
-        e.lastKnown = copy(p.pos);
-        e.reactTimer = 1;
+        // Saves from before patrols kept only fights; anyone not marked calm comes back fighting.
+        if (se.alerted !== false) {
+          e.state = 'combat';
+          e.lastKnown = copy(p.pos);
+          e.reactTimer = 1;
+        }
       }
       this.enemies.push(e);
     }
     if (s.pendingOnStart) {
       this.lastCheckpoint = s;
+    }
+    this.mainIndex = s.mainIndex;
+    this.mission = new MissionRunner(def, this);
+    this.sidesDone = new Set(s.sidesDone);
+    this.sides = new Map();
+    for (const [id, stepIndex] of Object.entries(s.sides)) {
+      const jd = this.campaign.sides.find((x) => x.id === id);
+      if (!jd || !jd.steps[stepIndex]) continue;
+      const r = new MissionRunner(jd, this.jobHost(jd));
+      r.resume(stepIndex, false);
+      // Enemies a job sent in come back: spawning skips anyone the save already holds.
+      for (const a of r.step!.onStart) if (a.type === 'spawnGroup') this.runAction(a);
+      this.sides.set(id, r);
     }
     this.mission.resume(s.stepIndex, s.pendingOnStart);
     if (this.flags.has('lightsRestored')) this.events.emit({ type: 'lights', restored: true });
@@ -910,6 +1135,10 @@ export class Game implements MissionHost {
       return { text: `Trade at ${SHOPS[st.shop]?.name ?? 'the counter'}`, hold: false, progress: 0 };
     }
     const it = this.level.interactables.find((i) => i.id === id)!;
+    if (p.interactKind === 'giver') {
+      const job = this.jobsOnOffer().find((d) => d.giver === id);
+      return { text: job ? `${it.prompt} · job: ${job.title}` : it.prompt, hold: false, progress: 0 };
+    }
     return { text: it.prompt, hold: it.hold > 0, progress: p.holdProgress };
   }
 

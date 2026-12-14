@@ -136,6 +136,77 @@ export function addProp(batch: MeshBatcher, p: PropDef): void {
       part('metal', worldBox(0.44, 4.6, 0.44), 0, 2.3, 0);
       break;
     }
+    case 'cot': {
+      // Folding army cot with a blanket and a rolled pillow.
+      part('metal', box(1.9, 0.04, 0.04), 0, 0.4, 0.36);
+      part('metal', box(1.9, 0.04, 0.04), 0, 0.4, -0.36);
+      for (const x of [-0.85, 0.85]) {
+        part('metal', box(0.04, 0.4, 0.04), x, 0.2, 0.36, 0, 0.35);
+        part('metal', box(0.04, 0.4, 0.04), x, 0.2, -0.36, 0, -0.35);
+      }
+      part('paint:#4a5236', box(1.88, 0.03, 0.72), 0, 0.42, 0);
+      part('blanket', box(1.3, 0.07, 0.74), 0.25, 0.47, 0, 0, 0, 0.02);
+      part('appliance', new THREE.CylinderGeometry(0.12, 0.12, 0.6, 12).rotateX(Math.PI / 2), -0.72, 0.52, 0);
+      break;
+    }
+    case 'generator': {
+      // Portable petrol generator on a tube frame.
+      part('paint:#b8761e', box(1.2, 0.6, 0.7), 0, 0.55, 0);
+      part('metal', box(0.5, 0.35, 0.5), 0.3, 1.0, 0);
+      part('grille', box(0.02, 0.4, 0.5), -0.61, 0.55, 0);
+      for (const z of [-0.38, 0.38]) {
+        part('metal', box(1.5, 0.05, 0.05), 0, 0.2, z);
+        part('metal', box(1.5, 0.05, 0.05), 0, 1.05, z);
+        for (const x of [-0.75, 0.75]) part('metal', box(0.05, 0.9, 0.05), x, 0.62, z);
+      }
+      part('tyre', new THREE.CylinderGeometry(0.06, 0.06, 0.3, 10), -0.3, 1.22, 0);
+      break;
+    }
+    case 'metrogate': {
+      // Folding steel grille across the stair head, chained and padlocked, with a station sign above.
+      for (let i = 0; i <= 22; i++) part('metal', box(0.03, 2.4, 0.03), -2.2 + i * 0.2, 1.2, 0);
+      for (const y of [0.15, 1.2, 2.35]) part('metal', box(4.4, 0.06, 0.05), 0, y, 0);
+      for (let i = 0; i < 11; i++) part('metal', box(0.42, 0.03, 0.03), -2.0 + i * 0.4, 0.8, 0, 0, 0, i % 2 ? 0.7 : -0.7);
+      part('chrome', box(0.08, 0.6, 0.06), 0, 1.0, 0.06);
+      part('metal', box(0.12, 0.14, 0.06), 0, 0.66, 0.09);
+      part('metal', box(0.12, 1.1, 0.12), -2.4, 1.3, 0);
+      part('metal', box(0.12, 1.1, 0.12), 2.4, 1.3, 0);
+      part('paint:#1e3d63', box(3.2, 0.5, 0.08), 0, 3.05, 0);
+      part('metrosign', box(3.0, 0.38, 0.02), 0, 3.05, 0.05);
+      break;
+    }
+    case 'board': {
+      // A duty board on legs: cork face, a clipboard and pinned sheets.
+      part('wood', box(1.8, 1.1, 0.06), 0, 1.4, 0);
+      part('cork', box(1.7, 1.0, 0.02), 0, 1.4, 0.04);
+      for (const [x, y] of [[-0.5, 1.6], [0.1, 1.55], [0.55, 1.25], [-0.25, 1.2]] as const) part('plate', box(0.28, 0.36, 0.01), x, y, 0.055, 0, 0, (x * 7) % 0.1);
+      for (const x of [-0.8, 0.8]) part('metal', box(0.05, 1.0, 0.05), x, 0.45, 0);
+      break;
+    }
+    case 'cabinet': {
+      // Street power cabinet: green steel box on a plinth with a hinged door.
+      part('concrete', box(0.9, 0.12, 0.5), 0, 0.06, 0);
+      part('paint:#2f4a35', box(0.8, 1.15, 0.4), 0, 0.7, 0);
+      part('paint:#2f4a35', box(0.86, 0.06, 0.46), 0, 1.3, 0);
+      part('trim', box(0.36, 1.0, 0.01), -0.18, 0.7, 0.205);
+      part('trim', box(0.36, 1.0, 0.01), 0.18, 0.7, 0.205);
+      part('chrome', box(0.03, 0.12, 0.03), 0.02, 0.75, 0.22);
+      part('plate', box(0.22, 0.14, 0.01), -0.18, 1.0, 0.212);
+      break;
+    }
+    case 'radiodesk': {
+      // A table holding a short-wave set, a microphone and a car battery.
+      part('wood', box(1.8, 0.05, 0.8), 0, 0.85, 0);
+      for (const x of [-0.82, 0.82]) for (const z of [-0.34, 0.34]) part('wood', box(0.05, 0.85, 0.05), x, 0.42, z);
+      part('paint:#3a3a32', box(0.7, 0.32, 0.4), -0.3, 1.04, 0);
+      part('grille', box(0.6, 0.18, 0.01), -0.3, 1.04, 0.205);
+      part('headlight', box(0.08, 0.05, 0.01), -0.05, 1.12, 0.205);
+      part('chrome', box(0.03, 0.3, 0.03), 0.35, 1.02, 0.1);
+      part('metal', box(0.09, 0.12, 0.09), 0.35, 1.2, 0.1);
+      part('paint:#1b1c1e', box(0.35, 0.22, 0.2), 0.62, 0.99, -0.1);
+      part('chrome', box(0.02, 1.4, 0.02), 0.82, 1.55, -0.34);
+      break;
+    }
     case 'shelf': {
       part('metal', box(2.4, 0.05, 0.5), 0, 0.3, 0);
       part('metal', box(2.4, 0.05, 0.5), 0, 1.0, 0);
@@ -239,6 +310,15 @@ export function propMaterial(key: string, extra: { vanLogo?: THREE.Texture }): T
       return new THREE.MeshStandardMaterial({ color: '#c9c7bd', roughness: 0.5, metalness: 0.2 });
     case 'barrier':
       return new THREE.MeshStandardMaterial({ color: '#b8741c', roughness: 0.6 });
+    case 'concrete':
+      return new THREE.MeshStandardMaterial({ color: '#6e6c66', roughness: 0.95 });
+    case 'blanket':
+      return new THREE.MeshStandardMaterial({ color: '#5b4a3c', roughness: 0.95 });
+    case 'cork':
+      return new THREE.MeshStandardMaterial({ color: '#8a6a43', roughness: 0.95 });
+    case 'metrosign':
+      // Lit station sign: pale panel that still reads after dark.
+      return new THREE.MeshStandardMaterial({ color: '#d9dde2', emissive: '#c8d6ea', emissiveIntensity: 0.35, roughness: 0.4 });
     case 'van-logo':
       return new THREE.MeshStandardMaterial({ map: extra.vanLogo ?? null, roughness: 0.5 });
     default:

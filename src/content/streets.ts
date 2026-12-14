@@ -233,6 +233,8 @@ export function generateStreet(o: StreetOptions): LevelInput {
     canopies: ex.canopies ?? [],
     piles: ex.piles ?? [],
     lights: ex.lights ?? [],
+    loot: ex.loot ?? [],
+    stores: ex.stores ?? [],
   };
 }
 

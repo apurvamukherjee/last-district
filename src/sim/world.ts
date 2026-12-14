@@ -31,7 +31,7 @@ export function placeLevel(level: LevelDef, at: Placement): LevelDef {
     lamps: level.lamps.map((l) => ({ ...l, pos: pt(l.pos), head: pt({ x: l.pos.x, y: l.pos.y + 5.9, z: l.pos.z - l.facing * 1.8 }) })),
     interactables: level.interactables.map((i) => ({ ...i, pos: pt(i.pos) })),
     pickups: level.pickups.map((p) => ({ ...p, pos: pt(p.pos) })),
-    spawns: level.spawns.map((s) => ({ ...s, pos: pt(s.pos) })),
+    spawns: level.spawns.map((s) => ({ ...s, pos: pt(s.pos), patrol: s.patrol.map(pt) })),
     npcs: level.npcs.map((n) => ({ ...n, pos: pt(n.pos), yaw: n.yaw + turn })),
     nav: level.nav.map(pt),
     zones: level.zones.map((z) => rectToWorld(at, z)),

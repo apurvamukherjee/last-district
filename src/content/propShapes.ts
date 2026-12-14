@@ -24,6 +24,13 @@ export const PROP_BOXES: Record<PropDef['kind'], LocalBox[]> = {
   barrier: [{ c: [0, 0.55, 0], h: [1.2, 0.55, 0.25] }],
   pillar: [{ c: [0, 2.3, 0], h: [0.22, 2.3, 0.22] }],
   shelf: [{ c: [0, 1.0, 0], h: [1.2, 1.0, 0.25] }],
+  cot: [{ c: [0, 0.22, 0], h: [0.95, 0.22, 0.38] }],
+  generator: [{ c: [0, 0.55, 0], h: [0.8, 0.55, 0.5] }],
+  // The gate across the top of the stairs: a grille the player can't pass until it's cut.
+  metrogate: [{ c: [0, 1.3, 0], h: [2.2, 1.3, 0.12] }],
+  board: [{ c: [0, 1.0, 0], h: [0.9, 1.0, 0.12] }],
+  cabinet: [{ c: [0, 0.65, 0], h: [0.4, 0.65, 0.2] }],
+  radiodesk: [{ c: [0, 0.45, 0], h: [0.9, 0.45, 0.4] }],
 };
 
 /** World-space footprint corners of a prop's first box, used to place cover points. */

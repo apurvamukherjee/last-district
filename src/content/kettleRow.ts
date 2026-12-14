@@ -108,6 +108,10 @@ const input: LevelInput = {
     { id: 'pawn-shelf-2', kind: 'shelf', pos: p(18.6, 0, -17), rotY: Math.PI / 2 },
     { id: 'pawn-shelf-3', kind: 'shelf', pos: p(33.4, 0, -14), rotY: Math.PI / 2 },
     { id: 'pawn-shelf-4', kind: 'shelf', pos: p(26, 0, -21.4) },
+    // Chapter 1: the safe-house cot, the market generator and Della's pirate radio in the back lane.
+    { id: 'suds-cot', kind: 'cot', pos: p(-40, 0, 20.6) },
+    { id: 'market-generator', kind: 'generator', pos: p(-47.6, 0, -19.6), rotY: Math.PI / 2, cover: true },
+    { id: 'della-desk', kind: 'radiodesk', pos: p(-27, 0, 27.7), rotY: Math.PI },
   ],
   lamps: [
     { id: 'ln-1', pos: p(-60, 0.15, 7.4), facing: 1, state: 'on' },
@@ -130,8 +134,12 @@ const input: LevelInput = {
   interactables: [
     { id: 'ruth', pos: p(-36, 1.2, -14.2), radius: 2.6, prompt: 'Talk to Ruth' },
     { id: 'fuse', pos: p(27, 1.15, -16.3), radius: 2.2, prompt: 'Take the spare fuse' },
-    { id: 'breaker', pos: p(-31.6, 1.4, 21.4), radius: 2.0, prompt: 'Hold to restore the breaker', hold: 2.5 },
+    { id: 'breaker', pos: p(-31.6, 1.4, 21.4), radius: 2.0, prompt: 'restore the breaker', hold: 2.5 },
     { id: 'van', pos: p(12.3, 1.2, 26), radius: 2.2, prompt: 'Search the van' },
+    { id: 'hal', pos: p(24.2, 1.2, -15.4), radius: 2.2, prompt: 'Talk to Hal', showIf: 'halHome' },
+    { id: 'cot', pos: p(-40, 0.6, 20.4), radius: 1.9, prompt: 'Sleep on the cot', showIf: 'safehouse', use: 'sleep' },
+    { id: 'generator', pos: p(-46.4, 0.9, -19.6), radius: 2.3, prompt: 'fuel the generator', hold: 2 },
+    { id: 'della', pos: p(-27, 1.2, 26.3), radius: 2.4, prompt: 'Talk to Della' },
   ],
   pickups: [
     { id: 'med-1', item: 'medkit', amount: 1, pos: p(-28, 0.95, -12.5) },
@@ -145,8 +153,14 @@ const input: LevelInput = {
     { id: 'crew-1', group: 'crew', pos: p(-39, 0, 3), role: 'anchor', outfit: 'crewA' },
     { id: 'crew-2', group: 'crew', pos: p(-23, 0.15, 6.4), role: 'anchor', outfit: 'crewB' },
     { id: 'crew-3', group: 'crew', pos: p(6.5, 0, 19), role: 'flanker', outfit: 'crewC' },
+    { id: 'vanguard-1', group: 'van-guard', pos: p(9, 0, 24), role: 'anchor', outfit: 'kestrelA' },
+    { id: 'vanguard-2', group: 'van-guard', pos: p(22, 0, 27), role: 'flanker', outfit: 'kestrelB' },
   ],
-  npcs: [{ id: 'ruth', name: 'Ruth Okafor', pos: p(-36, 0, -14.6), yaw: 0, outfit: 'ruth' }],
+  npcs: [
+    { id: 'ruth', name: 'Ruth Okafor', pos: p(-36, 0, -14.6), yaw: 0, outfit: 'ruth' },
+    { id: 'hal', name: 'Hal Brennan', pos: p(26, 0, -18.8), yaw: 0, outfit: 'hal', showIf: 'halHome' },
+    { id: 'della', name: 'Della Price', pos: p(-27, 0, 28.7), yaw: Math.PI, outfit: 'della' },
+  ],
   nav: [
     ...navGrid,
     p(6.5, 0, 9),

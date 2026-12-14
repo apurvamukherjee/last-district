@@ -35,6 +35,12 @@ export const OUTFITS: Record<string, Outfit> = {
   crewB: { skin: '#8a5a3e', top: '#4f2a2a', bottom: '#2a2a2a', shoes: '#151515', hair: '#0f0c0a', hairStyle: 'buzz', topKind: 'knit', coat: true },
   crewC: { skin: '#d6a888', top: '#2b3d2b', bottom: '#3a332a', shoes: '#1a1510', hair: '#3b2a1c', hat: '#5a4a2a', hatStyle: 'beanie', topKind: 'canvas', stubble: true, inner: '#6a5a40' },
   // People out on Kettle Row: winter coats and work clothes, nobody dressed alike.
+  hal: { skin: '#d8b090', top: '#5a4a3a', bottom: '#3a3630', shoes: '#2a1d14', hair: '#c8c2b8', topKind: 'knit', inner: '#8a7a5a' },
+  marta: { skin: '#e4bca0', top: '#3a3248', bottom: '#2a2a30', shoes: '#1a1510', hair: '#9a9088', hairStyle: 'bun', topKind: 'wool', coat: true, inner: '#d8d0c0' },
+  della: { skin: '#7a4e36', top: '#6a2a52', bottom: '#22252c', shoes: '#141414', hair: '#140e0a', hat: '#2a2a2e', hatStyle: 'beanie', topKind: 'leather', inner: '#e0b040' },
+  // Kestrel Security: navy work jackets with a pale shoulder stripe read from a distance.
+  kestrelA: { skin: '#d4a484', top: '#1c2a44', bottom: '#1c2230', shoes: '#101010', hair: '#2a1d12', hat: '#1c2a44', hatStyle: 'cap', topKind: 'canvas', inner: '#9aa8b8' },
+  kestrelB: { skin: '#6a4430', top: '#1c2a44', bottom: '#1c2230', shoes: '#101010', hair: '#0c0a08', hairStyle: 'buzz', topKind: 'canvas', coat: true, inner: '#9aa8b8' },
   civA: { skin: '#e0b496', top: '#6b5a44', bottom: '#2c2c30', shoes: '#2a1d14', hair: '#7a4a28', hairStyle: 'bun', topKind: 'wool', coat: true, inner: '#9a2a2a' },
   civB: { skin: '#5a3a2a', top: '#23304a', bottom: '#3a3530', shoes: '#151515', hair: '#0c0a08', hairStyle: 'buzz', topKind: 'leather', stubble: true, inner: '#c8c2b4' },
   civC: { skin: '#c48c6a', top: '#8a6a2e', bottom: '#30343c', shoes: '#3a2a1c', hair: '#2a1d12', hat: '#3a4a5a', hatStyle: 'beanie', topKind: 'canvas', inner: '#4a4a4a' },

@@ -212,6 +212,24 @@ export class View {
         m.name = 'fuse';
         this.scene.add(m);
       }
+      if (it.id === 'fuelcan') {
+        // Red jerry can on the workbench, gone once taken.
+        const g = new THREE.Group();
+        const can = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.46, 0.16), new THREE.MeshStandardMaterial({ color: '#9a1e18', roughness: 0.45, metalness: 0.3 }));
+        const handle = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.05, 0.05), panelMat);
+        handle.position.y = 0.27;
+        g.add(can, handle);
+        g.position.set(it.pos.x, it.pos.y - 0.12, it.pos.z);
+        g.name = 'fuelcan';
+        this.scene.add(g);
+      }
+      if (it.id === 'ledger') {
+        const m = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.06, 0.24), new THREE.MeshStandardMaterial({ color: '#3a2a1c', roughness: 0.8 }));
+        m.position.set(it.pos.x, it.pos.y - 0.18, it.pos.z);
+        m.rotation.y = 0.4;
+        m.name = 'ledger';
+        this.scene.add(m);
+      }
       if (it.id === 'breaker') {
         const m = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.9, 0.18), panelMat);
         m.position.set(it.pos.x, it.pos.y, it.pos.z + 0.3);
@@ -329,10 +347,12 @@ export class View {
       );
     }
     this.updatePeds(alpha, dt);
-    // Ruth idles; she turns toward the player when close.
+    // People in the story idle, turn toward the player when close, and are only there once their flag says so.
     for (const n of g.level.npcs) {
       const c = this.chars.get(n.id);
       if (!c) continue;
+      c.root.visible = g.shown(n);
+      if (!c.root.visible) continue;
       const near = Math.hypot(p.pos.x - n.pos.x, p.pos.z - n.pos.z) < 6;
       const want = near ? Math.atan2(p.pos.x - n.pos.x, p.pos.z - n.pos.z) : n.yaw;
       c.root.rotation.y += angleDelta(c.root.rotation.y, want) * Math.min(1, dt * 4);
@@ -346,6 +366,10 @@ export class View {
     }
     const fuse = this.scene.getObjectByName('fuse');
     if (fuse) fuse.visible = !g.flags.has('hasFuse');
+    const fuel = this.scene.getObjectByName('fuelcan');
+    if (fuel) fuel.visible = !g.flags.has('tookFuel');
+    const ledger = this.scene.getObjectByName('ledger');
+    if (ledger) ledger.visible = !g.flags.has('hasLedger');
 
     this.updateCamera(alpha, dt);
     this.city.stream(this.camera.position.x, this.camera.position.z);

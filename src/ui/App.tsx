@@ -83,7 +83,7 @@ function MainMenu({ actions }: { actions: UiActions }) {
           <Btn onClick={() => (panel.value = 'controls')}>Controls</Btn>
           <Btn onClick={() => (panel.value = 'settings')}>Settings</Btn>
         </nav>
-        <div class="fine">Prototype build · one block · about ten minutes</div>
+        <div class="fine">Phase 2 build · Kettle Row district · Chapter 1</div>
       </div>
     </div>
   );
@@ -131,9 +131,9 @@ function Results({ actions }: { actions: UiActions }) {
   return (
     <div class="screen dim">
       <div class="panel-box wide">
-        <div class="kicker">MISSION COMPLETE</div>
-        <div class="heading">First Night</div>
-        <div class="muted">Kettle Row has power again. Someone cut it on purpose.</div>
+        <div class="kicker">CHAPTER 1 COMPLETE</div>
+        <div class="heading">Brownout</div>
+        <div class="muted">Tomas went down into the metro on a Kestrel job and never came back up. Chapter 2 follows him under Kettle Row.</div>
         <table class="stats">
           <tbody>
             <tr><td>Time</td><td>{mm}:{ss}</td></tr>
@@ -305,6 +305,8 @@ function MapScreen({ actions }: { actions: UiActions }) {
         <span><i class="k-obj" /> Objective</span>
         <span><i class="k-shop" /> Shop</span>
         <span><i class="k-metro" /> Metro</span>
+        <span><i class="k-job" /> Side job</span>
+        <span><i class="k-offer" /> Job offered</span>
         <span><i class="k-threat" /> Hunting you</span>
       </div>
       <button class="btn map-close" onClick={actions.closeMap}>Back to the street</button>
@@ -344,8 +346,14 @@ function Hud({ actions }: { actions: UiActions }) {
         <b>{h.clock}</b> {h.weather}
       </div>
       <div class="objective">
-        <div class="kicker">OBJECTIVE</div>
+        <div class="kicker">{h.mission ? h.mission.toUpperCase() : 'OBJECTIVE'}</div>
         <div>{h.objective}</div>
+        {h.jobs.map((j) => (
+          <div class="job" key={j.title}>
+            <div class="kicker">JOB · {j.title.toUpperCase()}</div>
+            <div>{j.objective}</div>
+          </div>
+        ))}
       </div>
       {h.weapon !== null && <Crosshair spread={h.spread} aiming={h.aiming} melee={!h.gun} />}
       <HitMarker />

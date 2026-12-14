@@ -45,7 +45,10 @@ export interface HudState {
   reloading: boolean;
   medkits: number;
   healing: boolean;
+  /** Title of the main mission, and the side jobs under way. */
+  mission: string;
   objective: string;
+  jobs: { title: string; objective: string }[];
   prompt: { text: string; hold: boolean; progress: number } | null;
   /** Crosshair gap in pixels. */
   spread: number;
