@@ -1,8 +1,13 @@
 import * as THREE from 'three/webgpu';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { fabricTextures, skinTexture, type FabricKind } from './textures';
 
 /**
- * Procedural low-poly person with a simple joint hierarchy, animated in code
- * (walk cycle, aim, crouch, swing, flinch, fall). No third-party models.
+ * Procedural person built from smooth lathed and sculpted parts: a shaped head with eyes,
+ * brows, nose, lips and ears, hair or a hat, a jacket with collar, zip and pockets, belted
+ * trousers, boots and five-fingered hands. Clothing uses woven-fabric detail and normal maps
+ * with a wet sheen. Animated in code (walk, aim, crouch, swing, flinch, fall) on a simple
+ * joint hierarchy. No third-party models.
  */
 export interface Outfit {
   skin: string;
@@ -10,15 +15,24 @@ export interface Outfit {
   bottom: string;
   shoes: string;
   hair: string;
+  /** Baseball cap or knit beanie in this colour. */
   hat?: string;
+  hatStyle?: 'cap' | 'beanie';
+  hairStyle?: 'short' | 'bun' | 'buzz';
+  topKind?: FabricKind;
+  /** A long coat over the hips instead of a waist-length jacket. */
+  coat?: boolean;
+  stubble?: boolean;
+  /** Shirt or scarf showing at the collar. */
+  inner?: string;
 }
 
 export const OUTFITS: Record<string, Outfit> = {
-  eli: { skin: '#a8765a', top: '#3d4a3a', bottom: '#23272f', shoes: '#1a1612', hair: '#16110d' },
-  ruth: { skin: '#5e3a28', top: '#7a3b2e', bottom: '#2e2a33', shoes: '#211c18', hair: '#c9c4bd' },
-  crewA: { skin: '#c29070', top: '#1d1f24', bottom: '#2f3b4f', shoes: '#111', hair: '#2a1d12', hat: '#202224' },
-  crewB: { skin: '#8a5a3e', top: '#4f2a2a', bottom: '#2a2a2a', shoes: '#111', hair: '#0f0c0a' },
-  crewC: { skin: '#d0a080', top: '#2b3d2b', bottom: '#3a332a', shoes: '#151210', hair: '#3b2a1c', hat: '#5a4a2a' },
+  eli: { skin: '#b07c5e', top: '#4a5240', bottom: '#2a3140', shoes: '#2a1d14', hair: '#1a130e', topKind: 'canvas', stubble: true, inner: '#8a8578' },
+  ruth: { skin: '#6a4430', top: '#7a3b2e', bottom: '#2e2a33', shoes: '#211c18', hair: '#d4cec6', hairStyle: 'bun', topKind: 'wool', coat: true, inner: '#c9b48a' },
+  crewA: { skin: '#c99878', top: '#1f2126', bottom: '#2f3b4f', shoes: '#141414', hair: '#2a1d12', hat: '#24262a', hatStyle: 'cap', topKind: 'leather', stubble: true, inner: '#3a3a3a' },
+  crewB: { skin: '#8a5a3e', top: '#4f2a2a', bottom: '#2a2a2a', shoes: '#151515', hair: '#0f0c0a', hairStyle: 'buzz', topKind: 'knit', coat: true },
+  crewC: { skin: '#d6a888', top: '#2b3d2b', bottom: '#3a332a', shoes: '#1a1510', hair: '#3b2a1c', hat: '#5a4a2a', hatStyle: 'beanie', topKind: 'canvas', stubble: true, inner: '#6a5a40' },
 };
 
 export interface CharacterPose {
@@ -41,6 +55,104 @@ export interface CharacterPose {
 }
 
 type Joint = THREE.Group;
+type MatKey = 'skin' | 'top' | 'bottom' | 'shoes' | 'hair' | 'hat' | 'eyeWhite' | 'iris' | 'lips' | 'sole' | 'metal' | 'belt' | 'inner';
+
+/** Collects the parts attached to one joint and merges them into one mesh per material. */
+class Parts {
+  private geos = new Map<MatKey, THREE.BufferGeometry[]>();
+  add(key: MatKey, geo: THREE.BufferGeometry, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0, sx = 1, sy = 1, sz = 1): void {
+    const m = new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz)), new THREE.Vector3(sx, sy, sz));
+    const g = geo.clone().applyMatrix4(m);
+    for (const name of Object.keys(g.attributes)) if (!['position', 'normal', 'uv'].includes(name)) g.deleteAttribute(name);
+    const list = this.geos.get(key) ?? [];
+    list.push(g);
+    this.geos.set(key, list);
+  }
+  build(joint: THREE.Object3D, mats: Partial<Record<MatKey, THREE.Material>>): void {
+    for (const [key, list] of this.geos) {
+      const indexed = list.map((g) => (g.index ? g : indexGeometry(g)));
+      const merged = mergeGeometries(indexed, false);
+      if (!merged) continue;
+      const mat = mats[key];
+      if (!mat) continue;
+      const mesh = new THREE.Mesh(merged, mat);
+      mesh.castShadow = key !== 'iris' && key !== 'eyeWhite' && key !== 'lips';
+      joint.add(mesh);
+    }
+  }
+}
+
+function indexGeometry(g: THREE.BufferGeometry): THREE.BufferGeometry {
+  const n = g.getAttribute('position').count;
+  const idx = new Uint32Array(n);
+  for (let i = 0; i < n; i++) idx[i] = i;
+  g.setIndex(new THREE.BufferAttribute(idx, 1));
+  return g;
+}
+
+/** A body of revolution from [radius, y] pairs, squashed front to back by `depth`. */
+function lathe(profile: [number, number][], depth = 1, segments = 20): THREE.BufferGeometry {
+  // The profile must run upward for the faces and normals to point outward.
+  const pts = profile[0]![1] > profile[profile.length - 1]![1] ? [...profile].reverse() : profile;
+  const g = new THREE.LatheGeometry(pts.map(([r, y]) => new THREE.Vector2(r, y)), segments);
+  g.scale(1, 1, depth);
+  return g;
+}
+
+function capsule(r: number, len: number, seg = 10): THREE.BufferGeometry {
+  return new THREE.CapsuleGeometry(r, len, 4, seg);
+}
+
+/** The skull: a sphere pushed into a head shape with a narrower jaw, chin and flatter face. */
+function headGeometry(): THREE.BufferGeometry {
+  const g = new THREE.SphereGeometry(1, 32, 24);
+  const p = g.getAttribute('position') as THREE.BufferAttribute;
+  const v = new THREE.Vector3();
+  for (let i = 0; i < p.count; i++) {
+    v.fromBufferAttribute(p, i);
+    // Jaw narrows toward the chin.
+    if (v.y < 0) {
+      const k = -v.y;
+      v.x *= 1 - 0.32 * k * k;
+      if (v.z < 0) v.z *= 1 - 0.35 * k;
+      // Chin pushed forward a little.
+      if (v.z > 0.3 && v.y < -0.55) v.z += 0.08 * (-v.y - 0.55);
+    }
+    // Back of the skull rounder, face flatter, temples slightly in.
+    if (v.z > 0.55) v.z = 0.55 + (v.z - 0.55) * 0.75;
+    if (v.y > 0.1 && v.y < 0.5 && Math.abs(v.x) > 0.8) v.x *= 0.96;
+    // Cheekbones.
+    if (v.z > 0.3 && v.y > -0.25 && v.y < 0.1) v.x *= 1.03;
+    // Eye sockets: a shallow dent either side of the nose.
+    const ex = Math.abs(v.x) - 0.36;
+    const ey = v.y - 0.12;
+    if (v.z > 0.5) v.z -= 0.06 * Math.exp(-(ex * ex + ey * ey) / 0.012);
+    p.setXYZ(i, v.x, v.y, v.z);
+  }
+  g.computeVertexNormals();
+  return g;
+}
+
+/** Hair as a shell around the skull, cut along a hairline that sits higher at the forehead. */
+function hairGeometry(style: 'short' | 'bun' | 'buzz'): THREE.BufferGeometry {
+  const g = new THREE.SphereGeometry(1, 32, 20);
+  const p = g.getAttribute('position') as THREE.BufferAttribute;
+  const v = new THREE.Vector3();
+  const lift = style === 'buzz' ? 1.02 : 1.07;
+  for (let i = 0; i < p.count; i++) {
+    v.fromBufferAttribute(p, i);
+    // Hairline: around y 0.38 at the front, down to -0.45 at the back, above the ears at the sides.
+    const front = Math.max(0, v.z);
+    const side = Math.abs(v.x);
+    const line = 0.38 * front - 0.5 * Math.max(0, -v.z) + (side > 0.75 ? 0.25 : 0) * (1 - Math.max(0, -v.z));
+    const k = v.y > line ? lift : 0.9;
+    // Some volume on top.
+    const top = style === 'short' && v.y > 0.5 ? 1 + (v.y - 0.5) * 0.12 : 1;
+    p.setXYZ(i, v.x * k, v.y * k * top, v.z * k);
+  }
+  g.computeVertexNormals();
+  return g;
+}
 
 export class CharacterVisual {
   readonly root = new THREE.Group();
@@ -57,83 +169,181 @@ export class CharacterVisual {
 
   constructor(outfit: Outfit, mats: CharacterMaterials) {
     const m = mats.for(outfit);
-    const box = (w: number, h: number, d: number, mat: THREE.Material, y = -h / 2) => {
-      const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
-      mesh.position.y = y;
-      mesh.castShadow = true;
-      return mesh;
-    };
+
+    // ---- hips: pelvis, belt, jacket or coat hem ----
     this.hips = new THREE.Group();
     this.hips.position.y = 0.95;
     this.root.add(this.hips);
-    this.hips.add(box(0.36, 0.2, 0.22, m.bottom, 0.02));
+    const hp = new Parts();
+    hp.add('bottom', lathe([[0.001, -0.1], [0.15, -0.09], [0.175, -0.02], [0.17, 0.08], [0.16, 0.12], [0.001, 0.12]], 0.68));
+    hp.add('belt', new THREE.TorusGeometry(0.168, 0.022, 6, 28), 0, 0.085, 0, Math.PI / 2, 0, 0, 1, 0.68, 1);
+    hp.add('metal', new THREE.BoxGeometry(0.05, 0.04, 0.012), 0, 0.085, 0.118);
+    // Back pockets.
+    for (const sx of [-1, 1]) hp.add('bottom', new THREE.BoxGeometry(0.1, 0.11, 0.012), sx * 0.075, -0.01, -0.112, 0.1, 0, 0);
+    if (outfit.coat) {
+      hp.add('top', lathe([[0.2, -0.34], [0.195, -0.2], [0.185, 0], [0.18, 0.13]], 0.72, 24), 0, 0, 0);
+    } else {
+      hp.add('top', lathe([[0.185, 0.04], [0.19, 0.1], [0.185, 0.16]], 0.7, 24));
+    }
+    hp.build(this.hips, m);
 
+    // ---- chest: jacket torso, collar, zip, pockets, shoulders, neck ----
     this.chest = new THREE.Group();
     this.chest.position.y = 0.1;
     this.hips.add(this.chest);
-    const torso = box(0.44, 0.56, 0.25, m.top, 0.28);
-    this.chest.add(torso);
-    this.chest.add(box(0.12, 0.08, 0.12, m.skin, 0.6));
+    const cp = new Parts();
+    const torso: [number, number][] = [
+      [0.001, -0.02], [0.17, -0.02], [0.172, 0.1], [0.19, 0.24], [0.205, 0.36], [0.205, 0.44], [0.18, 0.52], [0.12, 0.57], [0.07, 0.6], [0.001, 0.6],
+    ];
+    cp.add('top', lathe(torso, 0.62, 28));
+    // Shoulder caps so sleeves blend into the torso.
+    for (const sx of [-1, 1]) cp.add('top', new THREE.SphereGeometry(0.082, 16, 12), sx * 0.255, 0.5, 0, 0, 0, sx * 0.3, 1, 0.9, 1);
+    // Collar: a flared band standing round the neck, open at the front.
+    const collar = new THREE.CylinderGeometry(0.085, 0.11, 0.08, 20, 1, true, Math.PI * 0.12, Math.PI * 1.76);
+    cp.add('top', collar, 0, 0.6, 0, 0, Math.PI, 0, 1, 1, 0.9);
+    if (outfit.inner) cp.add('inner', lathe([[0.075, 0.52], [0.06, 0.6], [0.058, 0.63]], 0.9, 16), 0, 0, 0.008);
+    // Zip or buttons down the front, two chest pockets with flaps.
+    cp.add('metal', new THREE.BoxGeometry(0.012, 0.52, 0.01), 0, 0.27, 0.128 + 0.005, -0.06, 0, 0);
+    for (const sx of [-1, 1]) {
+      cp.add('top', new THREE.BoxGeometry(0.11, 0.12, 0.018), sx * 0.09, 0.33, 0.122, -0.12, sx * 0.25, 0);
+      cp.add('top', new THREE.BoxGeometry(0.12, 0.035, 0.03), sx * 0.09, 0.4, 0.127, -0.3, sx * 0.25, 0);
+      cp.add('metal', new THREE.SphereGeometry(0.008, 6, 4), sx * 0.09, 0.39, 0.143);
+      // Lower slash pockets.
+      cp.add('top', new THREE.BoxGeometry(0.1, 0.02, 0.02), sx * 0.11, 0.12, 0.115, 0, sx * 0.4, sx * 0.5);
+    }
+    // Neck.
+    cp.add('skin', lathe([[0.05, 0.5], [0.048, 0.62], [0.052, 0.72]], 1.05, 14));
+    cp.build(this.chest, m);
 
+    // ---- head: skull, face, ears, hair or hat ----
     this.head = new THREE.Group();
     this.head.position.y = 0.66;
     this.chest.add(this.head);
-    this.head.add(box(0.21, 0.25, 0.23, m.skin, 0.12));
-    this.head.add(box(0.23, 0.08, 0.25, m.hair, 0.26));
-    if (outfit.hat) {
-      const hatMat = mats.plain(outfit.hat);
-      this.head.add(box(0.25, 0.08, 0.27, hatMat, 0.3));
-      const brim = box(0.24, 0.02, 0.12, hatMat, 0.27);
-      brim.position.z = 0.17;
-      this.head.add(brim);
+    const hd = new Parts();
+    const hy = 0.13;
+    hd.add('skin', headGeometry(), 0, hy, 0, 0, 0, 0, 0.094, 0.118, 0.106);
+    // Ears.
+    for (const sx of [-1, 1]) {
+      hd.add('skin', new THREE.SphereGeometry(1, 12, 10), sx * 0.093, hy + 0.003, -0.01, 0, sx * 0.35, 0, 0.012, 0.028, 0.019);
+      hd.add('skin', new THREE.TorusGeometry(0.016, 0.004, 5, 12, Math.PI * 1.4), sx * 0.099, hy + 0.004, -0.01, 0, sx * Math.PI / 2, -Math.PI * 0.2);
     }
+    // Nose: bridge, tip and nostril wings.
+    hd.add('skin', new THREE.CylinderGeometry(0.006, 0.012, 0.04, 8), 0, hy + 0.002, 0.1, -0.35, 0, 0);
+    hd.add('skin', new THREE.SphereGeometry(0.013, 10, 8), 0, hy - 0.021, 0.108, 0, 0, 0, 1, 0.85, 1);
+    for (const sx of [-1, 1]) hd.add('skin', new THREE.SphereGeometry(0.009, 8, 6), sx * 0.012, hy - 0.024, 0.1);
+    // Brow ridge.
+    hd.add('skin', capsule(0.012, 0.07, 8), 0, hy + 0.03, 0.093, 0, 0, Math.PI / 2, 1, 1, 0.8);
+    // Eyes: whites, irises and lids.
+    for (const sx of [-1, 1]) {
+      const ex = sx * 0.032;
+      hd.add('eyeWhite', new THREE.SphereGeometry(0.0125, 14, 10), ex, hy + 0.012, 0.086);
+      hd.add('iris', new THREE.SphereGeometry(0.0072, 12, 8), ex, hy + 0.012, 0.0965);
+      hd.add('skin', new THREE.SphereGeometry(0.0138, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.42), ex, hy + 0.013, 0.086, 0.35, 0, 0);
+      // Brows.
+      hd.add('hair', capsule(0.0045, 0.03, 6), ex + sx * 0.002, hy + 0.033, 0.1, 0, 0, Math.PI / 2 + sx * 0.12, 1, 1, 0.6);
+    }
+    // Lips.
+    hd.add('lips', capsule(0.0065, 0.026, 8), 0, hy - 0.045, 0.096, 0, 0, Math.PI / 2, 1, 1, 0.7);
+    hd.add('lips', capsule(0.0075, 0.022, 8), 0, hy - 0.056, 0.094, 0, 0, Math.PI / 2, 1, 1, 0.75);
+    // Hair, hat.
+    const hairStyle = outfit.hairStyle ?? 'short';
+    hd.add('hair', hairGeometry(hairStyle), 0, hy, 0, 0, 0, 0, 0.094, 0.118, 0.106);
+    if (hairStyle === 'bun') hd.add('hair', new THREE.SphereGeometry(0.045, 14, 10), 0, hy + 0.07, -0.09);
+    if (outfit.hat) {
+      if (outfit.hatStyle === 'beanie') {
+        hd.add('hat', new THREE.SphereGeometry(1, 24, 14, 0, Math.PI * 2, 0, Math.PI * 0.55), 0, hy + 0.012, -0.004, -0.12, 0, 0, 0.104, 0.13, 0.116);
+        hd.add('hat', new THREE.TorusGeometry(0.1, 0.014, 6, 28), 0, hy + 0.035, 0.0, Math.PI / 2 - 0.12, 0, 0, 1, 1.1, 1);
+      } else {
+        hd.add('hat', new THREE.SphereGeometry(1, 24, 12, 0, Math.PI * 2, 0, Math.PI * 0.5), 0, hy + 0.035, -0.005, -0.1, 0, 0, 0.102, 0.1, 0.114);
+        hd.add('hat', new THREE.CylinderGeometry(0.1, 0.1, 0.008, 20, 1, false, -Math.PI / 2, Math.PI), 0, hy + 0.04, 0.07, 0.15, 0, 0, 0.85, 1, 0.9);
+        hd.add('hat', new THREE.SphereGeometry(0.01, 6, 4), 0, hy + 0.135, 0);
+      }
+    }
+    hd.build(this.head, m);
 
     for (const side of [-1, 1]) {
+      // ---- legs: trousers with knee and cuff, boots with soles and laces ----
       const hip = new THREE.Group();
-      hip.position.set(0.11 * side, 0, 0);
+      hip.position.set(0.095 * side, 0, 0);
       this.hips.add(hip);
-      hip.add(box(0.15, 0.46, 0.17, m.bottom));
+      const tp = new Parts();
+      tp.add('bottom', lathe([[0.001, 0.04], [0.09, 0.03], [0.088, -0.12], [0.075, -0.32], [0.064, -0.47], [0.001, -0.48]], 0.95, 18));
+      tp.build(hip, m);
       const knee = new THREE.Group();
       knee.position.y = -0.46;
       hip.add(knee);
-      knee.add(box(0.13, 0.44, 0.15, m.bottom));
-      const foot = box(0.13, 0.08, 0.26, m.shoes, -0.46);
-      foot.position.z = 0.05;
-      knee.add(foot);
+      const kp = new Parts();
+      kp.add('bottom', lathe([[0.001, 0.03], [0.064, 0.02], [0.06, -0.12], [0.053, -0.3], [0.058, -0.36], [0.062, -0.38], [0.001, -0.385]], 0.95, 18));
+      // Boot: shaft, foot, toe cap, heel and sole, laces.
+      kp.add('shoes', lathe([[0.058, -0.32], [0.055, -0.38], [0.058, -0.43], [0.001, -0.43]], 1, 16));
+      kp.add('shoes', capsule(0.052, 0.13, 12), 0, -0.44, 0.06, Math.PI / 2, 0, 0, 1, 1, 0.9);
+      kp.add('sole', new THREE.BoxGeometry(0.105, 0.03, 0.27), 0, -0.48, 0.055);
+      kp.add('sole', new THREE.BoxGeometry(0.1, 0.035, 0.06), 0, -0.47, -0.045);
+      for (let i = 0; i < 4; i++) kp.add('belt', new THREE.BoxGeometry(0.05, 0.006, 0.006), 0, -0.36 - i * 0.025, 0.055 + i * 0.012, -0.5, 0, 0);
+      kp.build(knee, m);
       this.legs.push({ hip, knee });
 
+      // ---- arms: sleeves with elbow, cuff, and a hand with palm, fingers and thumb ----
       const shoulder = new THREE.Group();
-      shoulder.position.set(0.28 * side, 0.52, 0);
+      shoulder.position.set(0.26 * side, 0.5, 0);
       this.chest.add(shoulder);
-      shoulder.add(box(0.12, 0.3, 0.13, m.top));
+      const sp = new Parts();
+      sp.add('top', lathe([[0.001, 0.05], [0.07, 0.04], [0.066, -0.1], [0.058, -0.28], [0.001, -0.31]], 0.92, 16));
+      sp.build(shoulder, m);
       const elbow = new THREE.Group();
-      elbow.position.y = -0.3;
+      elbow.position.y = -0.29;
       shoulder.add(elbow);
-      elbow.add(box(0.1, 0.27, 0.11, m.top));
+      const ep = new Parts();
+      ep.add('top', lathe([[0.001, 0.03], [0.058, 0.02], [0.054, -0.12], [0.046, -0.24], [0.05, -0.25], [0.05, -0.27], [0.001, -0.275]], 0.9, 16));
+      ep.add('skin', lathe([[0.034, -0.24], [0.03, -0.29]], 0.8, 12));
+      ep.build(elbow, m);
       const hand = new THREE.Group();
       hand.position.y = -0.29;
       elbow.add(hand);
-      hand.add(box(0.09, 0.1, 0.1, m.skin, -0.04));
+      const hpts = new Parts();
+      // Palm, slightly cupped, its back facing out to the side.
+      hpts.add('skin', new THREE.BoxGeometry(0.03, 0.085, 0.075, 1, 2, 2), 0, -0.035, 0.005);
+      hpts.add('skin', new THREE.SphereGeometry(1, 12, 8), 0, -0.035, 0.005, 0, 0, 0, 0.018, 0.045, 0.04);
+      // Four fingers curled toward the palm, then the thumb.
+      // The palm faces the body (toward -side in x), so fingers curl that way.
+      const curl = -side;
+      for (let f = 0; f < 4; f++) {
+        const z = 0.03 - f * 0.019;
+        const len1 = [0.026, 0.03, 0.028, 0.022][f]!;
+        const len2 = len1 * 0.85;
+        const r = 0.0082 - f * 0.0004;
+        const a1 = curl * 0.35;
+        const a2 = curl * 1.35;
+        const x1 = Math.sin(a1) * (len1 / 2 + r);
+        const y1 = -0.08 - Math.cos(a1) * (len1 / 2 + r);
+        hpts.add('skin', capsule(r, len1, 6), x1, y1, z, 0, 0, a1);
+        const ex = Math.sin(a1) * (len1 + r);
+        const ey = -0.08 - Math.cos(a1) * (len1 + r);
+        hpts.add('skin', capsule(r * 0.92, len2, 6), ex + Math.sin(a2) * (len2 / 2), ey - Math.cos(a2) * (len2 / 2), z, 0, 0, a2);
+      }
+      hpts.add('skin', capsule(0.0095, 0.03, 6), curl * 0.012, -0.06, 0.045, -0.7, 0, curl * 0.5);
+      hpts.build(hand, m);
       this.arms.push({ shoulder, elbow, hand });
     }
 
-    // Weapons ride in the right hand (side +1 is index 1; the character faces +Z so +X is its left).
+    // Weapons ride in the right hand (the character faces +Z so +X is its left).
     const right = this.arms[0]!.hand;
     this.pistol = new THREE.Group();
-    const slide = box(0.04, 0.05, 0.2, mats.gunMetal, 0);
-    slide.position.z = 0.06;
-    this.pistol.add(slide);
-    const grip = box(0.035, 0.11, 0.05, mats.gunMetal, -0.06);
-    this.pistol.add(grip);
+    const gp = new Parts();
+    gp.add('metal', new THREE.BoxGeometry(0.032, 0.036, 0.19), 0, 0.012, 0.06);
+    gp.add('metal', new THREE.CylinderGeometry(0.008, 0.008, 0.02, 8), 0, 0.006, 0.16, Math.PI / 2, 0, 0);
+    gp.add('metal', new THREE.BoxGeometry(0.03, 0.035, 0.16), 0, -0.018, 0.05);
+    gp.add('belt', new THREE.BoxGeometry(0.03, 0.11, 0.048), 0, -0.07, -0.005, -0.25, 0, 0);
+    gp.add('metal', new THREE.TorusGeometry(0.018, 0.004, 4, 12, Math.PI), 0, -0.035, 0.035, 0, Math.PI / 2, Math.PI);
+    gp.build(this.pistol, mats.gunParts);
     this.pistol.position.set(0, -0.08, 0.02);
     this.pistol.rotation.x = Math.PI / 2;
-    this.muzzle.position.set(0, 0, 0.17);
+    this.muzzle.position.set(0, 0.012, 0.17);
     this.pistol.add(this.muzzle);
     right.add(this.pistol);
 
     this.bat = new THREE.Group();
-    const batMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.018, 0.82, 8), mats.wood);
-    batMesh.position.y = 0.38;
+    const batMesh = new THREE.Mesh(lathe([[0.001, -0.04], [0.017, -0.035], [0.014, 0], [0.016, 0.25], [0.028, 0.5], [0.034, 0.7], [0.032, 0.77], [0.001, 0.78]], 1, 14), mats.wood);
     batMesh.castShadow = true;
     this.bat.add(batMesh);
     this.bat.position.set(0, -0.08, 0.02);
@@ -226,13 +436,19 @@ export class CharacterVisual {
 
 /** Shares materials between every character with the same colours. */
 export class CharacterMaterials {
-  private cache = new Map<string, THREE.MeshStandardMaterial>();
-  readonly gunMetal = new THREE.MeshStandardMaterial({ color: '#1b1c1e', roughness: 0.35, metalness: 0.9 });
-  readonly wood = new THREE.MeshStandardMaterial({ color: '#8a6a43', roughness: 0.6 });
+  private cache = new Map<string, THREE.Material>();
+  readonly gunMetal = new THREE.MeshPhysicalMaterial({ color: '#1b1c1e', roughness: 0.3, metalness: 0.9, clearcoat: 0.6 });
+  readonly wood = new THREE.MeshPhysicalMaterial({ color: '#9a7448', roughness: 0.45, clearcoat: 0.5, clearcoatRoughness: 0.3 });
+  readonly gunParts: Partial<Record<MatKey, THREE.Material>>;
+
+  constructor() {
+    const grip = new THREE.MeshStandardMaterial({ color: '#2a2420', roughness: 0.7 });
+    this.gunParts = { metal: this.gunMetal, belt: grip };
+  }
 
   plain(color: string, rough = 0.8): THREE.MeshStandardMaterial {
-    const k = `${color}:${rough}`;
-    let m = this.cache.get(k);
+    const k = `plain:${color}:${rough}`;
+    let m = this.cache.get(k) as THREE.MeshStandardMaterial | undefined;
     if (!m) {
       m = new THREE.MeshStandardMaterial({ color, roughness: rough });
       this.cache.set(k, m);
@@ -240,13 +456,76 @@ export class CharacterMaterials {
     return m;
   }
 
-  for(o: Outfit) {
+  /** Rain-soaked cloth: woven detail, soft sheen on the fibres and a thin wet coat. */
+  private cloth(color: string, kind: FabricKind, wet: number): THREE.Material {
+    const k = `cloth:${color}:${kind}:${wet}`;
+    let m = this.cache.get(k);
+    if (!m) {
+      const { map, normal } = fabricTextures(kind);
+      m = new THREE.MeshPhysicalMaterial({
+        color,
+        map,
+        normalMap: normal,
+        normalScale: new THREE.Vector2(0.8, 0.8),
+        roughness: kind === 'leather' ? 0.42 : 0.82,
+        sheen: kind === 'leather' ? 0 : 0.6,
+        sheenRoughness: 0.6,
+        sheenColor: new THREE.Color(color).lerp(new THREE.Color('#ffffff'), 0.3),
+        clearcoat: wet,
+        clearcoatRoughness: 0.35,
+      });
+      this.cache.set(k, m);
+    }
+    return m;
+  }
+
+  private skin(color: string, stubble: boolean): THREE.Material {
+    const k = `skin:${color}:${stubble}`;
+    let m = this.cache.get(k);
+    if (!m) {
+      m = new THREE.MeshPhysicalMaterial({
+        map: skinTexture(color, stubble),
+        roughness: 0.5,
+        sheen: 0.35,
+        sheenColor: new THREE.Color('#ff9a80'),
+        sheenRoughness: 0.5,
+        // Rain on skin.
+        clearcoat: 0.25,
+        clearcoatRoughness: 0.4,
+      });
+      this.cache.set(k, m);
+    }
+    return m;
+  }
+
+  private get(k: string, make: () => THREE.Material): THREE.Material {
+    let m = this.cache.get(k);
+    if (!m) {
+      m = make();
+      this.cache.set(k, m);
+    }
+    return m;
+  }
+
+  for(o: Outfit): Record<MatKey, THREE.Material> {
+    const lips = new THREE.Color(o.skin).lerp(new THREE.Color('#7a2a2a'), 0.35).multiplyScalar(0.85);
     return {
-      skin: this.plain(o.skin, 0.6),
-      top: this.plain(o.top),
-      bottom: this.plain(o.bottom),
-      shoes: this.plain(o.shoes, 0.5),
-      hair: this.plain(o.hair, 0.9),
+      skin: this.skin(o.skin, !!o.stubble),
+      top: this.cloth(o.top, o.topKind ?? 'canvas', 0.35),
+      bottom: this.cloth(o.bottom, 'denim', 0.25),
+      inner: this.cloth(o.inner ?? o.top, 'knit', 0.1),
+      shoes: this.cloth(o.shoes, 'leather', 0.6),
+      hat: this.cloth(o.hat ?? o.hair, o.hatStyle === 'beanie' ? 'knit' : 'canvas', 0.3),
+      hair: this.get(`hair:${o.hair}`, () => {
+        const { normal } = fabricTextures('wool');
+        return new THREE.MeshPhysicalMaterial({ color: o.hair, roughness: 0.55, normalMap: normal, normalScale: new THREE.Vector2(1.5, 1.5), sheen: 0.8, sheenColor: new THREE.Color(o.hair).lerp(new THREE.Color('#ffffff'), 0.25), clearcoat: 0.4, clearcoatRoughness: 0.3 });
+      }),
+      eyeWhite: this.get('eyeWhite', () => new THREE.MeshPhysicalMaterial({ color: '#d8d2c8', roughness: 0.15, clearcoat: 1, clearcoatRoughness: 0.05 })),
+      iris: this.get('iris', () => new THREE.MeshPhysicalMaterial({ color: '#1e140e', roughness: 0.1, clearcoat: 1, clearcoatRoughness: 0.02 })),
+      lips: this.get(`lips:${o.skin}`, () => new THREE.MeshPhysicalMaterial({ color: lips, roughness: 0.4, clearcoat: 0.5 })),
+      sole: this.get('sole', () => new THREE.MeshStandardMaterial({ color: '#141210', roughness: 0.85 })),
+      metal: this.get('metal', () => new THREE.MeshStandardMaterial({ color: '#8a8a86', roughness: 0.3, metalness: 0.9 })),
+      belt: this.get('belt', () => new THREE.MeshPhysicalMaterial({ color: '#2a1d14', roughness: 0.45, clearcoat: 0.4 })),
     };
   }
 }
