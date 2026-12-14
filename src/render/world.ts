@@ -132,6 +132,9 @@ function fenceTexture(): THREE.Texture {
   ctx.stroke();
   const t = new THREE.CanvasTexture(c);
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  // Wall UVs run one unit per 4 m; this makes each diamond of the mesh about 50 cm.
+  t.repeat.set(8, 8);
+  t.anisotropy = 8;
   return t;
 }
 

@@ -38,7 +38,7 @@ export const BRICK_PALETTES: Record<string, { base: string; mortar: string; vary
 };
 
 /** Draws masonry on an area of a canvas. Scale is pixels per metre. */
-function drawMasonry(ctx: CanvasRenderingContext2D, style: string, x: number, y: number, w: number, h: number, ppm: number, rand: () => number): void {
+export function drawMasonry(ctx: CanvasRenderingContext2D, style: string, x: number, y: number, w: number, h: number, ppm: number, rand: () => number): void {
   const pal = BRICK_PALETTES[style] ?? BRICK_PALETTES.brick!;
   ctx.fillStyle = pal.mortar;
   ctx.fillRect(x, y, w, h);
