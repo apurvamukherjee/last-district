@@ -1,18 +1,32 @@
 import * as THREE from 'three/webgpu';
-import { pass, screenUV, smoothstep, float, uniform, mix, vec3, vec4, luminance, hash, time, screenCoordinate } from 'three/tsl';
+import { pass, screenUV, smoothstep, float, uniform, mix, vec3, vec4, luminance, hash, time, screenCoordinate, texture, equirectUV } from 'three/tsl';
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import { angleDelta, dirFromYawPitch, lerpV, type Vec3 } from '../core/math';
 import type { GameEvent } from '../core/events';
 import { Layer } from '../physics/PhysicsWorld';
 import { PLAYER_ID, shoulderPivot, type Game } from '../sim/game';
-import { CharacterMaterials, CharacterVisual, OUTFITS, type CharacterPose } from './character';
+import { CharacterMaterials, CharacterVisual, OUTFITS } from './character';
+import { PED_OUTFITS } from '../sim/pedestrians';
+import { WEAPONS } from '../content/weapons';
+import { WINDUP } from '../sim/enemies';
+import type { Enemy } from '../sim/types';
 import { Effects } from './effects';
 import { Rain } from './rain';
 import { WetReflections } from './reflections';
-import { skyTexture } from './textures';
-import { buildWorld, updateLamps, type WorldVisual } from './world';
+import { daySkyTexture, skyTexture } from './textures';
+import { City } from './city';
+import { buildDistrict } from '../content/district';
 
 export type Quality = 'low' | 'medium' | 'high';
+
+const NIGHT_HEMI_SKY = new THREE.Color('#5d74a6');
+const DAY_HEMI_SKY = new THREE.Color('#b8c2cc');
+const NIGHT_HEMI_GROUND = new THREE.Color('#2a1f16');
+const DAY_HEMI_GROUND = new THREE.Color('#4a463e');
+const MOON = new THREE.Color('#8aa3d6');
+const SUN = new THREE.Color('#f2e6d0');
+const NIGHT_FOG = new THREE.Color('#131926');
+const DAY_FOG = new THREE.Color('#9aa0a6');
 
 const ARM = 2.7;
 const ARM_AIM = 1.45;
@@ -26,17 +40,25 @@ const FOV_AIM = 46;
 export class View {
   readonly renderer: THREE.WebGPURenderer;
   readonly scene = new THREE.Scene();
-  readonly camera = new THREE.PerspectiveCamera(FOV, 1, 0.08, 260);
+  readonly camera = new THREE.PerspectiveCamera(FOV, 1, 0.08, 900);
   private pipeline!: THREE.RenderPipeline;
   private bloomOn = uniform(1);
   private hurt = uniform(0);
-  private world!: WorldVisual;
+  private city!: City;
   private game!: Game;
   private mats = new CharacterMaterials();
   private chars = new Map<string, CharacterVisual>();
+  /** Pedestrian figures in use, and spare ones by outfit, built up front so nobody pops in with a stall. */
+  private peds = new Map<string, { c: CharacterVisual; outfit: string }>();
+  private pedPool = new Map<string, CharacterVisual[]>();
   private effects = new Effects();
   private rain = new Rain();
   private moon = new THREE.DirectionalLight('#8aa3d6', 1.1);
+  private hemi = new THREE.HemisphereLight('#5d74a6', '#2a1f16', 1.15);
+  private nightSky!: THREE.Texture;
+  private daySky!: THREE.Texture;
+  private dayU = uniform(0);
+  private skyIsDay = false;
   private reflections!: WetReflections;
   /** Soft fill that follows the player so the character never disappears into the dark. */
   private fill = new THREE.PointLight('#a9bcdc', 5, 9, 2);
@@ -44,7 +66,6 @@ export class View {
   private markers = new THREE.Group();
   private armLen = ARM;
   private fov = FOV;
-  private restored = false;
   private time = 0;
   private playerHitAt = -99;
   private recoil = 0;
@@ -64,13 +85,14 @@ export class View {
     await this.renderer.init();
     // An overcast city sky lit orange from below: it is the backdrop and what wet and glossy
     // surfaces reflect.
-    const sky = skyTexture();
-    this.scene.background = sky;
-    this.scene.backgroundIntensity = 0.9;
-    this.scene.environment = sky;
+    this.nightSky = skyTexture();
+    this.daySky = daySkyTexture();
+    // Night and day skies blend smoothly through dawn and dusk.
+    this.scene.backgroundNode = mix(texture(this.nightSky, equirectUV()), texture(this.daySky, equirectUV()), this.dayU).mul(0.9);
+    this.scene.environment = this.nightSky;
     this.scene.environmentIntensity = 0.7;
     this.scene.fog = new THREE.FogExp2('#131926', 0.012);
-    this.scene.add(new THREE.HemisphereLight('#5d74a6', '#2a1f16', 1.15));
+    this.scene.add(this.hemi);
     this.moon.position.set(-30, 50, 20);
     this.moon.castShadow = true;
     this.moon.shadow.mapSize.set(2048, 2048);
@@ -130,23 +152,40 @@ export class View {
 
   /** Builds the visuals for a game. Rebuilding is needed only for a new level. */
   attach(game: Game): void {
-    if (!this.world) {
-      this.world = buildWorld(game.level);
-      this.scene.add(this.world.root);
-      this.reflections = new WetReflections(this.world.glows);
+    if (!this.city) {
+      const d = game.level.id === 'district' ? buildDistrict() : { cores: [], backdrop: [] };
+      this.city = new City(game.world, d);
+      this.scene.add(this.city.root);
+      this.reflections = new WetReflections(this.city.glows, game.world.ground);
       this.scene.add(this.reflections.mesh);
-      this.rain.setWorld(this.world.shelters, this.world.puddles, this.world.glows);
+      this.rain.setWorld(this.city.shelters, this.city.puddles, this.city.glows, game.world.ground);
       this.buildStatic(game);
     }
+    this.city.prime(game.player.pos.x, game.player.pos.z);
     if (this.game !== game) {
       this.game = game;
+      // A new game brings a new crowd: hand every figure back to the pool.
+      for (const v of this.peds.values()) {
+        v.c.root.visible = false;
+        this.pedPool.get(v.outfit)?.push(v.c);
+      }
+      this.peds.clear();
       game.events.on((e) => this.onEvent(e));
     }
-    this.restored = game.flags.has('lightsRestored');
     this.syncCharacters();
   }
 
   private buildStatic(game: Game): void {
+    for (const o of PED_OUTFITS) {
+      const list: CharacterVisual[] = [];
+      for (let i = 0; i < 3; i++) {
+        const c = new CharacterVisual(OUTFITS[o]!, this.mats);
+        c.root.visible = false;
+        this.scene.add(c.root);
+        list.push(c);
+      }
+      this.pedPool.set(o, list);
+    }
     for (const n of game.level.npcs) {
       const c = new CharacterVisual(OUTFITS[n.outfit] ?? OUTFITS.ruth!, this.mats);
       c.root.position.set(n.pos.x, n.pos.y, n.pos.z);
@@ -171,6 +210,24 @@ export class View {
         const m = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.22, 10).rotateZ(Math.PI / 2), fuseMat);
         m.position.set(it.pos.x, it.pos.y, it.pos.z);
         m.name = 'fuse';
+        this.scene.add(m);
+      }
+      if (it.id === 'fuelcan') {
+        // Red jerry can on the workbench, gone once taken.
+        const g = new THREE.Group();
+        const can = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.46, 0.16), new THREE.MeshStandardMaterial({ color: '#9a1e18', roughness: 0.45, metalness: 0.3 }));
+        const handle = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.05, 0.05), panelMat);
+        handle.position.y = 0.27;
+        g.add(can, handle);
+        g.position.set(it.pos.x, it.pos.y - 0.12, it.pos.z);
+        g.name = 'fuelcan';
+        this.scene.add(g);
+      }
+      if (it.id === 'ledger') {
+        const m = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.06, 0.24), new THREE.MeshStandardMaterial({ color: '#3a2a1c', roughness: 0.8 }));
+        m.position.set(it.pos.x, it.pos.y - 0.18, it.pos.z);
+        m.rotation.y = 0.4;
+        m.name = 'ledger';
         this.scene.add(m);
       }
       if (it.id === 'breaker') {
@@ -212,6 +269,7 @@ export class View {
         if (c) c.muzzle.getWorldPosition(from);
         else from.set(e.from.x, e.from.y, e.from.z);
         this.effects.tracer(from, e.to);
+        if (e.pellet) break;
         const dir = new THREE.Vector3(e.to.x - from.x, e.to.y - from.y, e.to.z - from.z).normalize();
         this.effects.flash(from, dir);
         if (e.shooter === PLAYER_ID) this.recoil = 1;
@@ -222,9 +280,6 @@ export class View {
         break;
       case 'damage':
         if (e.target === PLAYER_ID) this.playerHitAt = this.time;
-        break;
-      case 'lights':
-        this.restored = e.restored;
         break;
     }
   }
@@ -241,17 +296,21 @@ export class View {
     const pc = this.chars.get(PLAYER_ID)!;
     pc.root.position.set(pos.x, pos.y, pos.z);
     pc.root.rotation.y = p.prevYaw + angleDelta(p.prevYaw, p.yaw) * alpha;
-    const weapon = (p.current as CharacterPose['weapon']) ?? null;
+    const weapon = p.current;
+    const wdef = weapon ? WEAPONS[weapon] : undefined;
+    const melee = wdef?.kind === 'melee';
     this.recoil = Math.max(0, this.recoil - dt * 8);
     pc.update(
       {
         speed: p.speed,
         grounded: p.grounded,
         crouching: p.crouching,
-        aiming: weapon === 'pistol9' && (p.aiming || p.sinceAttack < 0.6),
+        aiming: !!wdef && !melee && (p.aiming || p.sinceAttack < 0.6),
         aimPitch: p.aimPitch,
         weapon,
-        swing: weapon === 'bat' && p.swingTimer > 0 ? Math.min(1, 1 - p.swingTimer / 0.714) : -1,
+        swing: melee && p.swingTimer > 0 ? Math.min(1, 1 - p.swingTimer * wdef.rate) : -1,
+        block: p.blocking,
+        dodge: p.dodgeTimer > 0 ? 1 - p.dodgeTimer / 0.36 : -1,
         sinceHit: this.time - this.playerHitAt,
         dead: !p.alive,
         sinceDeath: 0,
@@ -275,10 +334,10 @@ export class View {
           speed: e.speed,
           grounded: true,
           crouching: e.crouching,
-          aiming: e.state === 'combat' && !e.crouching && e.reloadTimer <= 0,
+          aiming: e.state === 'combat' && !e.crouching && e.reloadTimer <= 0 && WEAPONS[e.weapon]?.kind === 'gun',
           aimPitch: pitch,
-          weapon: 'revolver_npc',
-          swing: -1,
+          weapon: e.weapon,
+          swing: enemySwing(e, g.time),
           sinceHit: 0.3 - e.hitTimer,
           dead: e.state === 'dead',
           sinceDeath: g.time - e.diedAt,
@@ -287,10 +346,13 @@ export class View {
         dt,
       );
     }
-    // Ruth idles; she turns toward the player when close.
+    this.updatePeds(alpha, dt);
+    // People in the story idle, turn toward the player when close, and are only there once their flag says so.
     for (const n of g.level.npcs) {
       const c = this.chars.get(n.id);
       if (!c) continue;
+      c.root.visible = g.shown(n);
+      if (!c.root.visible) continue;
       const near = Math.hypot(p.pos.x - n.pos.x, p.pos.z - n.pos.z) < 6;
       const want = near ? Math.atan2(p.pos.x - n.pos.x, p.pos.z - n.pos.z) : n.yaw;
       c.root.rotation.y += angleDelta(c.root.rotation.y, want) * Math.min(1, dt * 4);
@@ -304,11 +366,15 @@ export class View {
     }
     const fuse = this.scene.getObjectByName('fuse');
     if (fuse) fuse.visible = !g.flags.has('hasFuse');
+    const fuel = this.scene.getObjectByName('fuelcan');
+    if (fuel) fuel.visible = !g.flags.has('tookFuel');
+    const ledger = this.scene.getObjectByName('ledger');
+    if (ledger) ledger.visible = !g.flags.has('hasLedger');
 
     this.updateCamera(alpha, dt);
-    updateLamps(this.world, this.time, this.restored, dt);
-    // Neon buzzes slightly.
-    for (const [i, l] of this.world.signLights.entries()) l.intensity = 40 * (0.9 + 0.1 * Math.sin(this.time * (7 + i) + i));
+    this.city.stream(this.camera.position.x, this.camera.position.z);
+    this.applyTimeOfDay(g, dt);
+    this.city.update(this.camera.position, this.time, g.flags, dt, g.clock.daylight);
     this.effects.update(dt);
     this.rain.update(dt, this.camera);
     this.reflections.update(this.camera);
@@ -345,8 +411,39 @@ export class View {
     this.chars.get(PLAYER_ID)!.root.visible = arm > 0.6;
 
     this.fill.position.set(pos.x, pos.y + 2.6, pos.z);
-    this.moon.position.set(pos.x - 22, 45, pos.z + 16);
+    // The key light follows the player; by day it is a weak winter sun swinging east to west.
+    const day = this.game?.clock.daylight ?? 0;
+    const sunAngle = (((this.game?.clock.minute ?? 0) - 720) / 720) * Math.PI;
+    const sx = -22 + day * (Math.sin(sunAngle) * 60 + 22);
+    this.moon.position.set(pos.x + sx, 45 - day * 10, pos.z + 16 + day * 14);
     this.moon.target.position.set(pos.x, 0, pos.z);
+  }
+
+  /** Sky, ambient light, sun or moon, fog, exposure and rain from the clock and weather. */
+  private applyTimeOfDay(g: Game, dt: number): void {
+    const day = g.clock.daylight;
+    const w = g.clock.weather;
+    this.dayU.value = day;
+    // The reflected environment switches halfway through dawn or dusk, when either fits.
+    if (day > 0.55 !== this.skyIsDay) {
+      this.skyIsDay = day > 0.55;
+      this.scene.environment = this.skyIsDay ? this.daySky : this.nightSky;
+    }
+    const k = Math.min(1, dt * 2);
+    const lerp = (a: number, b: number) => a + (b - a) * day;
+    this.scene.environmentIntensity = lerp(0.7, 0.55);
+    this.hemi.color.lerpColors(NIGHT_HEMI_SKY, DAY_HEMI_SKY, day);
+    this.hemi.groundColor.lerpColors(NIGHT_HEMI_GROUND, DAY_HEMI_GROUND, day);
+    this.hemi.intensity = lerp(1.15, 2.2) * (1 - w.rain * 0.15 * day);
+    this.moon.color.lerpColors(MOON, SUN, day);
+    this.moon.intensity = lerp(1.1, 2.6) * (1 - w.fog * 0.5 * day) * (1 - w.rain * 0.35 * day);
+    const fog = this.scene.fog as THREE.FogExp2;
+    fog.color.lerpColors(NIGHT_FOG, DAY_FOG, day);
+    const density = lerp(0.012, 0.007) + w.fog * 0.016;
+    fog.density += (density - fog.density) * k;
+    const exposure = lerp(1.7, 0.95);
+    this.renderer.toneMappingExposure += (exposure - this.renderer.toneMappingExposure) * k;
+    this.rain.setWeather(w.rain);
   }
 
   /** Screen position (CSS pixels) of a world point, for HUD markers. */
@@ -363,4 +460,37 @@ export class View {
     const r = this.renderer.info.render;
     return { drawCalls: r.drawCalls, triangles: r.triangles };
   }
+
+  private updatePeds(alpha: number, dt: number): void {
+    const crowd = this.game.crowd;
+    const live = new Set<string>();
+    for (const p of crowd.peds) {
+      live.add(p.id);
+      let c = this.peds.get(p.id)?.c;
+      if (!c) {
+        c = this.pedPool.get(p.outfit)?.pop();
+        if (!c) continue;
+        this.peds.set(p.id, { c, outfit: p.outfit });
+      }
+      const pos = lerpV(p.prevPos, p.pos, alpha);
+      c.root.visible = true;
+      c.root.position.set(pos.x, pos.y, pos.z);
+      c.root.rotation.y = p.prevYaw + angleDelta(p.prevYaw, p.yaw) * alpha;
+      c.update({ speed: p.speed, grounded: true, crouching: false, aiming: false, aimPitch: 0, weapon: null, swing: -1, sinceHit: 9, dead: false, sinceDeath: 0, recoil: 0 }, dt);
+    }
+    for (const [id, v] of this.peds) {
+      if (live.has(id)) continue;
+      v.c.root.visible = false;
+      this.peds.delete(id);
+      this.pedPool.get(v.outfit)?.push(v.c);
+    }
+  }
+}
+
+/** Melee swing progress for an enemy: the wind-up, then the blow for 0.35 s after it lands. */
+function enemySwing(e: Enemy, now: number): number {
+  if (WEAPONS[e.weapon]?.kind !== 'melee') return -1;
+  if (e.windup > 0) return 0.3 * (1 - e.windup / WINDUP);
+  const since = now - e.firedAt;
+  return since < 0.35 ? 0.3 + 0.7 * (since / 0.35) : -1;
 }

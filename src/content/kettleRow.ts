@@ -7,13 +7,14 @@ import { LevelSchema, type LevelInput } from './schemas';
 const p = (x: number, y: number, z: number) => ({ x, y, z });
 
 const navGrid: { x: number; y: number; z: number }[] = [];
-for (let x = -64; x <= 64; x += 8) navGrid.push(p(x, 0, 0), p(x, 0, 6.5), p(x, 0, -6.5));
+for (let x = -72; x <= 72; x += 8) navGrid.push(p(x, 0, 0), p(x, 0.15, 6.5), p(x, 0.15, -6.5));
 for (let x = -42; x <= 30; x += 8) navGrid.push(p(x, 0, 26));
 
 const input: LevelInput = {
-  id: 'kettle-row-block',
+  id: 'kettle-row',
   name: 'Kettle Row',
-  bounds: { x0: -70, x1: 70, z0: -24, z1: 32 },
+  span: 156,
+  bounds: { x0: -78, x1: 78, z0: -24, z1: 32 },
   playerStart: p(-62, 0.15, -6.6),
   playerStartYaw: Math.PI / 2,
   buildings: [
@@ -37,12 +38,12 @@ const input: LevelInput = {
         ],
       },
     },
-    { id: 'video', x0: -30, x1: -10, z0: 8, z1: 22, h: 13, style: 'stone', faces: 1, sign: 'REWIND VIDEO', signColor: '#ff3d6e' },
-    { id: 'diner', x0: -10, x1: 4, z0: 8, z1: 22, h: 8, style: 'clapboard', faces: 1, sign: "MARLOWE'S 24 HR", signColor: '#7cf2ff' },
+    { id: 'video', x0: -30, x1: -10, z0: 8, z1: 22, h: 13, style: 'stone', faces: 1, sign: 'REWIND VIDEO', signColor: '#ff3d6e', awning: 'c' },
+    { id: 'diner', x0: -10, x1: 4, z0: 8, z1: 22, h: 8, style: 'clapboard', faces: 1, sign: "MARLOWE'S 24 HR", signColor: '#7cf2ff', awning: 'a' },
     { id: 'tenement', x0: 9, x1: 34, z0: 8, z1: 22, h: 15, style: 'brick', faces: 1 },
-    { id: 'hotel', x0: 34, x1: 78, z0: 8, z1: 30, h: 12, style: 'concrete', faces: 1, sign: 'HOTEL ARGYLE', signColor: '#ff6a3d' },
+    { id: 'hotel', x0: 34, x1: 78, z0: 8, z1: 30, h: 12, style: 'concrete', faces: 1, sign: 'HOTEL ARGYLE', signColor: '#ff6a3d', lit: 0.3 },
     { id: 'westblock', x0: -78, x1: -50, z0: -22, z1: -8, h: 12, style: 'stone', faces: -1 },
-    { id: 'hardware', x0: -22, x1: 18, z0: -22, z1: -8, h: 14, style: 'redbrick', faces: -1, sign: 'DUMONT HARDWARE', signColor: '#ffb347' },
+    { id: 'hardware', x0: -22, x1: 18, z0: -22, z1: -8, h: 14, style: 'redbrick', faces: -1, sign: 'DUMONT HARDWARE', signColor: '#ffb347', awning: 'b' },
     {
       id: 'pawn',
       x0: 18,
@@ -61,13 +62,10 @@ const input: LevelInput = {
   walls: [
     { id: 'lane-rear', x0: -46, x1: 34, z0: 30, z1: 34, h: 9, style: 'brick' },
     { id: 'market-back', x0: -50, x1: -22, z0: -24, z1: -22, h: 6, style: 'brick' },
-    { id: 'west-close', x0: -71, x1: -70, z0: -8, z1: 8, h: 6, style: 'invisible' },
-    { id: 'east-close', x0: 70, x1: 71, z0: -8, z1: 8, h: 6, style: 'invisible' },
   ],
   props: [
     { id: 'bus', kind: 'bus', pos: p(-66.5, 0, 0), rotY: Math.PI / 2 + 0.06, cover: true },
     { id: 'barrier-1', kind: 'barrier', pos: p(65, 0, -3.5), rotY: Math.PI / 2, cover: true },
-    { id: 'barrier-2', kind: 'barrier', pos: p(65, 0, 0.6), rotY: Math.PI / 2, cover: true },
     { id: 'barrier-3', kind: 'barrier', pos: p(65, 0, 4.2), rotY: Math.PI / 2 + 0.1, cover: true },
     { id: 'car-n1', kind: 'sedan', pos: p(-52, 0, 3.9), color: '#5b1d24', cover: true },
     { id: 'car-n2', kind: 'sedan', pos: p(-27, 0, 3.8), rotY: 0.05, color: '#1f4e5a', cover: true },
@@ -110,6 +108,12 @@ const input: LevelInput = {
     { id: 'pawn-shelf-2', kind: 'shelf', pos: p(18.6, 0, -17), rotY: Math.PI / 2 },
     { id: 'pawn-shelf-3', kind: 'shelf', pos: p(33.4, 0, -14), rotY: Math.PI / 2 },
     { id: 'pawn-shelf-4', kind: 'shelf', pos: p(26, 0, -21.4) },
+    // Chapter 1: the safe-house cot, the market generator and Della's pirate radio in the back lane.
+    { id: 'suds-cot', kind: 'cot', pos: p(-40, 0, 20.6) },
+    { id: 'market-generator', kind: 'generator', pos: p(-47.6, 0, -19.6), rotY: Math.PI / 2, cover: true },
+    { id: 'della-desk', kind: 'radiodesk', pos: p(-27, 0, 27.7), rotY: Math.PI },
+    // Ruth keeps a storm lantern burning on her stall through the blackout.
+    { id: 'ruth-lantern', kind: 'lantern', pos: p(-35.2, 1.0, -12.7) },
   ],
   lamps: [
     { id: 'ln-1', pos: p(-60, 0.15, 7.4), facing: 1, state: 'on' },
@@ -132,8 +136,12 @@ const input: LevelInput = {
   interactables: [
     { id: 'ruth', pos: p(-36, 1.2, -14.2), radius: 2.6, prompt: 'Talk to Ruth' },
     { id: 'fuse', pos: p(27, 1.15, -16.3), radius: 2.2, prompt: 'Take the spare fuse' },
-    { id: 'breaker', pos: p(-31.6, 1.4, 21.4), radius: 2.0, prompt: 'Hold to restore the breaker', hold: 2.5 },
+    { id: 'breaker', pos: p(-31.6, 1.4, 21.4), radius: 2.0, prompt: 'restore the breaker', hold: 2.5 },
     { id: 'van', pos: p(12.3, 1.2, 26), radius: 2.2, prompt: 'Search the van' },
+    { id: 'hal', pos: p(24.2, 1.2, -15.4), radius: 2.2, prompt: 'Talk to Hal', showIf: 'halHome' },
+    { id: 'cot', pos: p(-40, 0.6, 20.4), radius: 1.9, prompt: 'Sleep on the cot', showIf: 'safehouse', use: 'sleep' },
+    { id: 'generator', pos: p(-46.4, 0.9, -19.6), radius: 2.3, prompt: 'fuel the generator', hold: 2 },
+    { id: 'della', pos: p(-27, 1.2, 26.3), radius: 2.4, prompt: 'Talk to Della' },
   ],
   pickups: [
     { id: 'med-1', item: 'medkit', amount: 1, pos: p(-28, 0.95, -12.5) },
@@ -147,8 +155,14 @@ const input: LevelInput = {
     { id: 'crew-1', group: 'crew', pos: p(-39, 0, 3), role: 'anchor', outfit: 'crewA' },
     { id: 'crew-2', group: 'crew', pos: p(-23, 0.15, 6.4), role: 'anchor', outfit: 'crewB' },
     { id: 'crew-3', group: 'crew', pos: p(6.5, 0, 19), role: 'flanker', outfit: 'crewC' },
+    { id: 'vanguard-1', group: 'van-guard', pos: p(9, 0, 24), role: 'anchor', outfit: 'kestrelA' },
+    { id: 'vanguard-2', group: 'van-guard', pos: p(22, 0, 27), role: 'flanker', outfit: 'kestrelB' },
   ],
-  npcs: [{ id: 'ruth', name: 'Ruth Okafor', pos: p(-36, 0, -14.6), yaw: 0, outfit: 'ruth' }],
+  npcs: [
+    { id: 'ruth', name: 'Ruth Okafor', pos: p(-36, 0, -14.6), yaw: 0, outfit: 'ruth' },
+    { id: 'hal', name: 'Hal Brennan', pos: p(26, 0, -18.8), yaw: 0, outfit: 'hal', showIf: 'halHome' },
+    { id: 'della', name: 'Della Price', pos: p(-27, 0, 28.7), yaw: Math.PI, outfit: 'della' },
+  ],
   nav: [
     ...navGrid,
     p(6.5, 0, 9),
@@ -179,7 +193,48 @@ const input: LevelInput = {
     { id: 'pawn', x0: 18, x1: 34, z0: -22, z1: -8 },
     { id: 'laundromat', x0: -46, x1: -30, z0: 8, z1: 22 },
     { id: 'lane', x0: -46, x1: 34, z0: 22, z1: 30 },
+    { id: 'kettle-row', x0: -78, x1: 78, z0: -8, z1: 8 },
+  ],
+  lanes: [
+    { x0: -46, x1: 34, z0: 22, z1: 30 },
+    { x0: 4, x1: 9, z0: 8, z1: 22 },
+  ],
+  canopies: [{ x0: -50, x1: -22, z0: -22, z1: -8, y: 4.6 }],
+  piles: [p(-57, 0.15, 7.6), p(-19.5, 0.15, -7.7), p(1, 0.15, 7.7), p(37, 0.15, -7.6), p(6, 0, 16), p(-22, 0, 27.6), p(26, 0, 22.4)],
+  loot: [
+    { id: 'suds-cupboard', pos: p(-44.6, 1, 20.6), table: 'kitchen', label: 'the back-room cupboard', radius: 1.8 },
+    { id: 'lane-firstaid', pos: p(31.5, 1.3, 29.3), table: 'medicine', label: 'the first-aid box', radius: 1.8 },
+    { id: 'pawn-drawer', pos: p(31.5, 1, -19.5), table: 'office', label: "Hal's back drawer", radius: 1.6 },
+  ],
+  stores: [
+    { id: 'store-market', shop: 'shop-market', pos: p(-28, 1.2, -14.4), radius: 2.4 },
+    { id: 'store-diner', shop: 'shop-diner', pos: p(-3, 1.2, 7.4), radius: 2.2 },
+    { id: 'store-hardware', shop: 'shop-hardware', pos: p(-2, 1.2, -7.4), radius: 2.2 },
+    { id: 'store-pawn', shop: 'shop-pawn', pos: p(28.5, 1.15, -16.3), radius: 1.8 },
+  ],
+  lights: [
+    {
+      id: 'laundromat-light',
+      pos: p(-38, 3.6, 15),
+      color: '#e8f4ff',
+      intensity: 22,
+      range: 16,
+      flag: 'lightsRestored',
+      area: { x0: -46, x1: -30, z0: 5, z1: 22 },
+    },
+    { id: 'ruth-lantern', pos: p(-35.2, 1.5, -13.2), color: '#ffa64d', intensity: 9, range: 9, flicker: true },
+    // The generator Eli refuels brings the market's work lights back.
+    {
+      id: 'market-lights',
+      pos: p(-36, 4.2, -15),
+      color: '#ffe2b8',
+      intensity: 34,
+      range: 24,
+      flag: 'marketPower',
+      area: { x0: -50, x1: -22, z0: -22, z1: -8 },
+    },
   ],
 };
 
+export const KETTLE_ROW_INPUT = input;
 export const KETTLE_ROW = LevelSchema.parse(input);

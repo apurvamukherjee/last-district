@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu';
-import { SIDEWALK_HEIGHT } from '../sim/levelPhysics';
+import type { GroundMap } from '../sim/world';
 import { ringTexture, softDotTexture, streakTexture } from './textures';
 import type { Glow, Puddle, Shelter } from './world';
 
@@ -35,6 +35,8 @@ export class Rain {
   private dripCarry = 0;
   private splashCarry = 0;
   private density = 1;
+  /** 0..1 from the weather; multiplies the quality density. */
+  private weather = 1;
 
   private tmp = new THREE.Matrix4();
   private tmpQ = new THREE.Quaternion().setFromEuler(new THREE.Euler(-Math.PI / 2, 0, 0));
@@ -67,7 +69,8 @@ export class Rain {
   }
 
   /** Tells the rain where roofs, puddles and lights are. */
-  setWorld(shelters: Shelter[], puddles: Puddle[], glows: Glow[]): void {
+  setWorld(shelters: Shelter[], puddles: Puddle[], glows: Glow[], ground: GroundMap): void {
+    groundMap = ground;
     this.shelters = shelters;
     this.puddles = puddles;
     this.glows = glows;
@@ -76,6 +79,10 @@ export class Rain {
   /** 1 for full rain, lower to thin it out on slow machines. */
   setDensity(d: number): void {
     this.density = d;
+  }
+
+  setWeather(amount: number): void {
+    this.weather = amount;
   }
 
   update(dt: number, camera: THREE.Camera): void {
@@ -101,7 +108,7 @@ export class Rain {
     const ax = vx * inv;
     const ay = -fall * inv;
     const az = vz * inv;
-    const shown = Math.floor(this.count * this.density);
+    const shown = Math.floor(this.count * this.density * this.weather);
     const b = this.streaks;
     b.begin(cam);
     for (let i = 0; i < shown; i++) {
@@ -137,7 +144,7 @@ export class Rain {
 
   /** Spawns drops landing near the camera: crowns on hard ground, rings in puddles. */
   private updateSplashes(dt: number, cam: THREE.Vector3): void {
-    this.splashCarry += dt * 900 * this.density;
+    this.splashCarry += dt * 900 * this.density * this.weather;
     while (this.splashCarry >= 1) {
       this.splashCarry -= 1;
       const a = Math.random() * Math.PI * 2;
@@ -294,9 +301,10 @@ export class Rain {
 }
 
 /** Ground height at a point: the raised sidewalks, otherwise street level. */
+let groundMap: GroundMap | null = null;
+
 function groundAt(x: number, z: number): number {
-  const az = Math.abs(z);
-  return az > 5.04 && az < 8 && Math.abs(x) < 78 ? SIDEWALK_HEIGHT : 0;
+  return groundMap ? groundMap.heightAt(x, z) : 0;
 }
 
 function additive(map: THREE.Texture, vertexColors = true): THREE.MeshBasicMaterial {

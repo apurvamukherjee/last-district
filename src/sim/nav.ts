@@ -10,31 +10,54 @@ const LINK_RANGE = 11;
 export class NavGraph {
   readonly nodes: Vec3[];
   readonly links: number[][];
+  /** Node indices by grid cell of LINK_RANGE metres, so lookups stay local in a big district. */
+  private grid = new Map<number, number[]>();
 
   constructor(nodes: Vec3[], links: number[][]) {
     this.nodes = nodes;
     this.links = links;
+    nodes.forEach((n, i) => {
+      const k = cellKey(Math.floor(n.x / LINK_RANGE), Math.floor(n.z / LINK_RANGE));
+      const list = this.grid.get(k) ?? [];
+      list.push(i);
+      this.grid.set(k, list);
+    });
   }
 
   static build(points: Vec3[], physics: PhysicsWorld): NavGraph {
     const links: number[][] = points.map(() => []);
+    const graph = new NavGraph(points, links);
     for (let i = 0; i < points.length; i++) {
-      for (let j = i + 1; j < points.length; j++) {
+      for (const j of graph.near(points[i]!, 1)) {
+        if (j <= i) continue;
         const a = points[i]!;
         const b = points[j]!;
-        if (distXZ(a, b) > LINK_RANGE) continue;
+        const d = distXZ(a, b);
+        if (d > LINK_RANGE || d < 0.3) continue;
         if (corridorClear(physics, a, b)) {
           links[i]!.push(j);
           links[j]!.push(i);
         }
       }
     }
-    return new NavGraph(points, links);
+    return graph;
+  }
+
+  /** Nodes in the cells within `ring` cells of a position. */
+  near(pos: Vec3, ring: number): number[] {
+    const cx = Math.floor(pos.x / LINK_RANGE);
+    const cz = Math.floor(pos.z / LINK_RANGE);
+    const out: number[] = [];
+    for (let x = cx - ring; x <= cx + ring; x++) for (let z = cz - ring; z <= cz + ring; z++) out.push(...(this.grid.get(cellKey(x, z)) ?? []));
+    return out;
   }
 
   /** Nearest node with a clear straight line from the position. */
   nearestReachable(pos: Vec3, physics: PhysicsWorld): number {
-    const order = this.nodes.map((n, i) => ({ i, d: distXZ(n, pos) })).sort((a, b) => a.d - b.d);
+    let pool = this.near(pos, 1);
+    if (pool.length < 4) pool = this.near(pos, 3);
+    if (!pool.length) pool = this.nodes.map((_, i) => i);
+    const order = pool.map((i) => ({ i, d: distXZ(this.nodes[i]!, pos) })).sort((a, b) => a.d - b.d);
     for (const { i, d } of order.slice(0, 8)) {
       if (d < 0.5 || corridorClear(physics, pos, this.nodes[i]!)) return i;
     }
@@ -93,6 +116,10 @@ export class NavGraph {
     pts.push(to);
     return pts;
   }
+}
+
+function cellKey(cx: number, cz: number): number {
+  return (cx + 4096) * 8192 + (cz + 4096);
 }
 
 export function corridorClear(physics: PhysicsWorld, a: Vec3, b: Vec3, halfWidth = 0.4): boolean {

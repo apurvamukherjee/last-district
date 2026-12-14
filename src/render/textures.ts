@@ -38,7 +38,7 @@ export const BRICK_PALETTES: Record<string, { base: string; mortar: string; vary
 };
 
 /** Draws masonry on an area of a canvas. Scale is pixels per metre. */
-function drawMasonry(ctx: CanvasRenderingContext2D, style: string, x: number, y: number, w: number, h: number, ppm: number, rand: () => number): void {
+export function drawMasonry(ctx: CanvasRenderingContext2D, style: string, x: number, y: number, w: number, h: number, ppm: number, rand: () => number): void {
   const pal = BRICK_PALETTES[style] ?? BRICK_PALETTES.brick!;
   ctx.fillStyle = pal.mortar;
   ctx.fillRect(x, y, w, h);
@@ -256,6 +256,8 @@ export interface FacadeOptions {
   seed: number;
   /** Fraction of windows lit (most of the block is blacked out). */
   lit: number;
+  /** Texture detail cap in pixels per metre; lower for streets seen less closely. */
+  maxPpm?: number;
 }
 
 export interface WindowRect {
@@ -275,7 +277,7 @@ export interface WindowRect {
  * left transparent in the alpha map so real glass and rooms can sit behind them.
  */
 export function facadeTextures(o: FacadeOptions): { map: THREE.Texture; alpha: THREE.Texture; normal: THREE.Texture; windows: WindowRect[]; ppm: number } {
-  const ppm = Math.min(40, 2048 / o.width, 1024 / o.height);
+  const ppm = Math.min(o.maxPpm ?? 40, 2048 / o.width, 1024 / o.height);
   const W = Math.ceil(o.width * ppm);
   const H = Math.ceil(o.height * ppm);
   const [c, ctx] = canvas(W, H);
@@ -779,6 +781,48 @@ export function skyTexture(): THREE.Texture {
     x += w + rand() * 6;
   }
   // Ground below the horizon reflects a little sodium light.
+  const t = toTexture(c, false);
+  t.mapping = THREE.EquirectangularReflectionMapping;
+  return t;
+}
+
+/**
+ * Overcast winter day: low grey cloud, brighter toward the horizon, with the far city in haze.
+ * Same layout as the night sky so the two can be blended.
+ */
+export function daySkyTexture(): THREE.Texture {
+  const [c, ctx] = canvas(2048, 1024);
+  const rand = mulberry32(57);
+  const g = ctx.createLinearGradient(0, 0, 0, 1024);
+  g.addColorStop(0, '#5d6670');
+  g.addColorStop(0.3, '#8a929a');
+  g.addColorStop(0.48, '#b4b8b8');
+  g.addColorStop(0.5, '#a6a8a4');
+  g.addColorStop(0.53, '#4a4c4c');
+  g.addColorStop(1, '#2c2d2c');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 2048, 1024);
+  for (let i = 0; i < 320; i++) {
+    const x = rand() * 2048;
+    const y = 60 + rand() * 420;
+    const r = 40 + rand() * 180;
+    const cg = ctx.createRadialGradient(x, y, 0, x, y, r);
+    const dark = rand() < 0.5;
+    cg.addColorStop(0, dark ? 'rgba(60,66,74,0.16)' : 'rgba(210,214,216,0.14)');
+    cg.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = cg;
+    ctx.beginPath();
+    ctx.ellipse(x, y, r * 2, r * 0.55, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  let x = 0;
+  while (x < 2048) {
+    const w = 20 + rand() * 60;
+    const h = 20 + rand() * 70;
+    ctx.fillStyle = `rgba(92,98,104,${0.55 + rand() * 0.3})`;
+    ctx.fillRect(x, 512 - h, w, h + 6);
+    x += w + rand() * 6;
+  }
   const t = toTexture(c, false);
   t.mapping = THREE.EquirectangularReflectionMapping;
   return t;

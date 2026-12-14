@@ -27,6 +27,16 @@ export const WeaponSchema = z.object({
   recoilYaw: z.number().nonnegative(),
   staminaCost: z.number().nonnegative(),
   ammoType: z.string().nullable(),
+  /** Number key that selects it: 1 handguns, 2 long guns, 3 melee. */
+  slot: z.union([z.literal(1), z.literal(2), z.literal(3)]).default(1),
+  /** Shot pellets per trigger pull; damage is per pellet. */
+  pellets: z.number().int().positive().default(1),
+  /** Loads one round per reloadTime instead of a whole magazine, and can be cut short to fire. */
+  perRound: z.boolean().default(false),
+  /** Melee: share of the hit that gets through a block. */
+  blockLeak: z.number().min(0).max(1).default(0.3),
+  /** How the character holds it. */
+  hold: z.enum(['pistol', 'long', 'blade', 'club']).default('pistol'),
 });
 export type WeaponDef = z.infer<typeof WeaponSchema>;
 
@@ -47,6 +57,10 @@ export const BuildingSchema = Box.extend({
   faces: z.union([z.literal(1), z.literal(-1)]),
   sign: z.string().optional(),
   signColor: z.string().optional(),
+  /** Striped canvas awning over the shopfront, by colour scheme. */
+  awning: z.enum(['a', 'b', 'c', 'd']).optional(),
+  /** Share of upper windows lit at night. */
+  lit: z.number().min(0).max(1).optional(),
   /** Hollow ground floor the player can enter; door openings are x ranges on the given wall. */
   interior: z
     .object({
@@ -74,6 +88,15 @@ export const PropSchema = z.object({
     'bus',
     'pillar',
     'shelf',
+    'cot',
+    'generator',
+    'metrogate',
+    'board',
+    'radiodesk',
+    'cabinet',
+    'firebarrel',
+    'lantern',
+    'worklamp',
   ]),
   pos: vec3,
   rotY: z.number().default(0),
@@ -88,8 +111,12 @@ export const LampSchema = z.object({
   pos: vec3,
   /** Which way the arm reaches over the road (+1 north to south, -1 south to north). */
   facing: z.union([z.literal(1), z.literal(-1)]),
-  /** 'on' from the start, 'dead' for the whole mission, 'restored' once power is back. */
+  /** 'on' from the start, 'dead' for good, 'restored' once its power flag is set, 'flicker' until then. */
   state: z.enum(['on', 'dead', 'restored', 'flicker']),
+  /** Flag that powers a 'restored' or 'flicker' lamp. */
+  flag: z.string().default('lightsRestored'),
+  /** World position of the lamp head, filled in when the street is placed in the district. */
+  head: vec3.optional(),
 });
 export type LampDef = z.infer<typeof LampSchema>;
 
@@ -100,6 +127,11 @@ export const InteractableSchema = z.object({
   prompt: z.string(),
   /** Seconds the key must be held; 0 means a tap. */
   hold: z.number().nonnegative().default(0),
+  /** Only there once this flag is set, and gone once `hideIf` is. */
+  showIf: z.string().optional(),
+  hideIf: z.string().optional(),
+  /** Always usable (when shown), not only as a mission target: a bed to sleep in. */
+  use: z.enum(['sleep']).optional(),
 });
 
 export const PickupSchema = z.object({
@@ -115,11 +147,59 @@ export const SpawnSchema = z.object({
   pos: vec3,
   role: z.enum(['anchor', 'flanker']),
   outfit: z.string(),
+  /** What they carry; a melee weapon makes them rush in instead of taking cover. */
+  weapon: z.string().default('revolver_npc'),
+  /** Points they walk between, slowly, until alerted. */
+  patrol: z.array(vec3).default([]),
 });
+
+/** Something the player can search: its contents come from a loot table and refill after two days. */
+export const LootSpotSchema = z.object({
+  id: z.string(),
+  pos: vec3,
+  table: z.string(),
+  /** What the prompt calls it, e.g. "the dumpster". */
+  label: z.string(),
+  radius: z.number().positive().default(2),
+});
+export type LootSpotDef = z.infer<typeof LootSpotSchema>;
+
+/** A counter or window where a shop from items.ts buys and sells. */
+export const StoreSchema = z.object({
+  id: z.string(),
+  shop: z.string(),
+  pos: vec3,
+  radius: z.number().positive().default(2.2),
+});
+export type StoreDef = z.infer<typeof StoreSchema>;
+
+const Rect = z.object({ x0: z.number(), x1: z.number(), z0: z.number(), z1: z.number() });
+export type RectDef = z.infer<typeof Rect>;
+
+export const LightSchema = z.object({
+  id: z.string(),
+  pos: vec3,
+  color: z.string(),
+  intensity: z.number().positive(),
+  range: z.number().positive(),
+  /** On only once this flag is set; always on when absent. */
+  flag: z.string().optional(),
+  /** Fire and paraffin light that wavers. */
+  flicker: z.boolean().default(false),
+  /** Area the light makes visible to enemies. */
+  area: Rect.optional(),
+});
+export type LightDef = z.infer<typeof LightSchema>;
 
 export const LevelSchema = z.object({
   id: z.string(),
   name: z.string(),
+  /** A street runs along X between two junctions; a junction is the 16 m crossing between streets. */
+  kind: z.enum(['street', 'junction']).default('street'),
+  /** Length of the street between junctions (sidewalk end to sidewalk end). */
+  span: z.number().positive().default(156),
+  /** Junction arms closed by a barricade: +x, -x, +z, -z. */
+  closed: z.array(z.enum(['px', 'nx', 'pz', 'nz'])).default([]),
   bounds: z.object({ x0: z.number(), x1: z.number(), z0: z.number(), z1: z.number() }),
   playerStart: vec3,
   playerStartYaw: z.number(),
@@ -131,11 +211,33 @@ export const LevelSchema = z.object({
   interactables: z.array(InteractableSchema),
   pickups: z.array(PickupSchema),
   spawns: z.array(SpawnSchema),
-  npcs: z.array(z.object({ id: z.string(), name: z.string(), pos: vec3, yaw: z.number(), outfit: z.string() })),
+  npcs: z.array(
+    z.object({
+      id: z.string(),
+      name: z.string(),
+      pos: vec3,
+      yaw: z.number(),
+      outfit: z.string(),
+      /** Only there once this flag is set, and gone once `hideIf` is. */
+      showIf: z.string().optional(),
+      hideIf: z.string().optional(),
+    }),
+  ),
   /** Hand-placed navigation points; links between them are found at load time with ray checks. */
   nav: z.array(vec3),
   /** Named areas the mission can test the player against. */
-  zones: z.array(z.object({ id: z.string(), x0: z.number(), x1: z.number(), z0: z.number(), z1: z.number() })),
+  zones: z.array(Rect.extend({ id: z.string() })),
+  /** Back lanes and yards, for puddles, litter and wires. */
+  lanes: z.array(Rect).default([]),
+  /** Roofed areas (market canopy) at height y, drawn as a slab that drips along its open edges. */
+  canopies: z.array(Rect.extend({ y: z.number() })).default([]),
+  /** Where trash bags pile up; picked at random when empty. */
+  piles: z.array(vec3).default([]),
+  /** Interior and work lights. */
+  lights: z.array(LightSchema).default([]),
+  /** Hand-placed searchable spots; dumpsters, crates and some cars get one automatically. */
+  loot: z.array(LootSpotSchema).default([]),
+  stores: z.array(StoreSchema).default([]),
 });
 export type LevelDef = z.infer<typeof LevelSchema>;
 export type LevelInput = z.input<typeof LevelSchema>;
@@ -145,13 +247,26 @@ const Action = z.discriminatedUnion('type', [
   z.object({ type: z.literal('giveWeapon'), weapon: z.string(), ammo: z.number().int().nonnegative().default(0) }),
   z.object({ type: z.literal('spawnGroup'), group: z.string() }),
   z.object({ type: z.literal('setFlag'), flag: z.string() }),
+  z.object({ type: z.literal('giveItem'), item: z.string(), n: z.number().int().positive().default(1) }),
+  z.object({ type: z.literal('takeItem'), item: z.string(), n: z.number().int().positive().default(1) }),
+  z.object({ type: z.literal('giveCash'), amount: z.number().int().positive() }),
 ]);
 export type MissionAction = z.infer<typeof Action>;
 
 const Condition = z.discriminatedUnion('type', [
-  z.object({ type: z.literal('interact'), target: z.string() }),
+  z.object({
+    type: z.literal('interact'),
+    target: z.string(),
+    /** Items the player must carry for the interaction to count, as for a delivery. */
+    needs: z.object({ item: z.string(), n: z.number().int().positive().default(1) }).optional(),
+  }),
   z.object({ type: z.literal('reach'), zone: z.string() }),
   z.object({ type: z.literal('defeatGroup'), group: z.string() }),
+  /** A flag is set; the game sets `did:ate`, `did:bought`, `did:searched` and `did:slept` itself. */
+  z.object({ type: z.literal('flag'), flag: z.string() }),
+  z.object({ type: z.literal('haveItem'), item: z.string(), n: z.number().int().positive().default(1) }),
+  /** The time of day is inside a window of game minutes; `from` after `to` wraps past midnight. */
+  z.object({ type: z.literal('time'), from: z.number(), to: z.number() }),
 ]);
 export type MissionCondition = z.infer<typeof Condition>;
 
@@ -159,6 +274,11 @@ export const MissionSchema = z.object({
   id: z.string(),
   title: z.string(),
   briefing: z.string(),
+  /** Side jobs: the interactable that offers the job, and the flags needed before it is offered. */
+  giver: z.string().optional(),
+  requires: z.array(z.string()).default([]),
+  /** What the giver says when the job starts. */
+  offer: z.object({ speaker: z.string(), lines: z.array(z.string()) }).optional(),
   steps: z
     .array(
       z.object({

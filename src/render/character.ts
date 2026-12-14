@@ -1,6 +1,7 @@
 import * as THREE from 'three/webgpu';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { fabricTextures, hairTextures, skinTexture, type FabricKind } from './textures';
+import { WEAPONS } from '../content/weapons';
 
 /**
  * Procedural person built from smooth lathed and sculpted parts: a shaped head with eyes,
@@ -33,6 +34,19 @@ export const OUTFITS: Record<string, Outfit> = {
   crewA: { skin: '#c99878', top: '#1f2126', bottom: '#2f3b4f', shoes: '#141414', hair: '#2a1d12', hat: '#24262a', hatStyle: 'cap', topKind: 'leather', stubble: true, inner: '#3a3a3a' },
   crewB: { skin: '#8a5a3e', top: '#4f2a2a', bottom: '#2a2a2a', shoes: '#151515', hair: '#0f0c0a', hairStyle: 'buzz', topKind: 'knit', coat: true },
   crewC: { skin: '#d6a888', top: '#2b3d2b', bottom: '#3a332a', shoes: '#1a1510', hair: '#3b2a1c', hat: '#5a4a2a', hatStyle: 'beanie', topKind: 'canvas', stubble: true, inner: '#6a5a40' },
+  // People out on Kettle Row: winter coats and work clothes, nobody dressed alike.
+  hal: { skin: '#d8b090', top: '#5a4a3a', bottom: '#3a3630', shoes: '#2a1d14', hair: '#c8c2b8', topKind: 'knit', inner: '#8a7a5a' },
+  marta: { skin: '#e4bca0', top: '#3a3248', bottom: '#2a2a30', shoes: '#1a1510', hair: '#9a9088', hairStyle: 'bun', topKind: 'wool', coat: true, inner: '#d8d0c0' },
+  della: { skin: '#7a4e36', top: '#6a2a52', bottom: '#22252c', shoes: '#141414', hair: '#140e0a', hat: '#2a2a2e', hatStyle: 'beanie', topKind: 'leather', inner: '#e0b040' },
+  // Kestrel Security: navy work jackets with a pale shoulder stripe read from a distance.
+  kestrelA: { skin: '#d4a484', top: '#1c2a44', bottom: '#1c2230', shoes: '#101010', hair: '#2a1d12', hat: '#1c2a44', hatStyle: 'cap', topKind: 'canvas', inner: '#9aa8b8' },
+  kestrelB: { skin: '#6a4430', top: '#1c2a44', bottom: '#1c2230', shoes: '#101010', hair: '#0c0a08', hairStyle: 'buzz', topKind: 'canvas', coat: true, inner: '#9aa8b8' },
+  civA: { skin: '#e0b496', top: '#6b5a44', bottom: '#2c2c30', shoes: '#2a1d14', hair: '#7a4a28', hairStyle: 'bun', topKind: 'wool', coat: true, inner: '#9a2a2a' },
+  civB: { skin: '#5a3a2a', top: '#23304a', bottom: '#3a3530', shoes: '#151515', hair: '#0c0a08', hairStyle: 'buzz', topKind: 'leather', stubble: true, inner: '#c8c2b4' },
+  civC: { skin: '#c48c6a', top: '#8a6a2e', bottom: '#30343c', shoes: '#3a2a1c', hair: '#2a1d12', hat: '#3a4a5a', hatStyle: 'beanie', topKind: 'canvas', inner: '#4a4a4a' },
+  civD: { skin: '#f0c8a8', top: '#3a3a3e', bottom: '#4a3a30', shoes: '#1a1510', hair: '#b8b0a4', topKind: 'wool', coat: true, inner: '#5a6a4a' },
+  civE: { skin: '#9a6a4a', top: '#5a2a3a', bottom: '#22252c', shoes: '#141414', hair: '#1a120c', hairStyle: 'bun', topKind: 'knit', inner: '#d8c8a0' },
+  civF: { skin: '#b88a6a', top: '#2a4038', bottom: '#2a2a2e', shoes: '#241a12', hair: '#4a3020', hat: '#7a2a24', hatStyle: 'cap', topKind: 'canvas', stubble: true, inner: '#8a8578' },
 };
 
 export interface CharacterPose {
@@ -42,9 +56,14 @@ export interface CharacterPose {
   aiming: boolean;
   /** Pitch of the aim, radians, positive up. */
   aimPitch: number;
-  weapon: 'pistol9' | 'bat' | 'revolver_npc' | null;
-  /** 0..1 progress of a bat swing, or -1. */
+  /** Weapon id from weapons.ts, or null for empty hands. */
+  weapon: string | null;
+  /** 0..1 progress of a melee swing (0..0.3 is the wind-up), or -1. */
   swing: number;
+  /** Guarding with a melee weapon. */
+  block?: boolean;
+  /** 0..1 through a dodge, or -1. */
+  dodge?: number;
   /** Seconds since a hit landed on this character, or a large number. */
   sinceHit: number;
   dead: boolean;
@@ -55,7 +74,7 @@ export interface CharacterPose {
 }
 
 type Joint = THREE.Group;
-type MatKey = 'skin' | 'top' | 'bottom' | 'shoes' | 'hair' | 'hat' | 'eyeWhite' | 'iris' | 'lips' | 'sole' | 'metal' | 'belt' | 'inner';
+type MatKey = 'skin' | 'top' | 'bottom' | 'shoes' | 'hair' | 'hat' | 'eyeWhite' | 'iris' | 'lips' | 'sole' | 'metal' | 'belt' | 'inner' | 'wood';
 
 /** Collects the parts attached to one joint and merges them into one mesh per material. */
 class Parts {
@@ -166,13 +185,16 @@ export class CharacterVisual {
   private head: Joint;
   private legs: { hip: Joint; knee: Joint }[] = [];
   private arms: { shoulder: Joint; elbow: Joint; hand: Joint }[] = [];
-  private pistol: THREE.Object3D;
-  private bat: THREE.Object3D;
+  /** One model per weapon id, built on first use and parented to the right hand. */
+  private held = new Map<string, THREE.Object3D>();
+  private shown: string | null = null;
+  private mats: CharacterMaterials;
   private phase = 0;
   private fall = 0;
   readonly muzzle = new THREE.Object3D();
 
   constructor(outfit: Outfit, mats: CharacterMaterials) {
+    this.mats = mats;
     const m = mats.for(outfit);
 
     // ---- hips: pelvis, belt, jacket or coat hem ----
@@ -332,35 +354,32 @@ export class CharacterVisual {
       this.arms.push({ shoulder, elbow, hand });
     }
 
-    // Weapons ride in the right hand (the character faces +Z so +X is its left).
-    const right = this.arms[0]!.hand;
-    this.pistol = new THREE.Group();
-    const gp = new Parts();
-    gp.add('metal', new THREE.BoxGeometry(0.032, 0.036, 0.19), 0, 0.012, 0.06);
-    gp.add('metal', new THREE.CylinderGeometry(0.008, 0.008, 0.02, 8), 0, 0.006, 0.16, Math.PI / 2, 0, 0);
-    gp.add('metal', new THREE.BoxGeometry(0.03, 0.035, 0.16), 0, -0.018, 0.05);
-    gp.add('belt', new THREE.BoxGeometry(0.03, 0.11, 0.048), 0, -0.07, -0.005, -0.25, 0, 0);
-    gp.add('metal', new THREE.TorusGeometry(0.018, 0.004, 4, 12, Math.PI), 0, -0.035, 0.035, 0, Math.PI / 2, Math.PI);
-    gp.build(this.pistol, mats.gunParts);
-    this.pistol.position.set(0, -0.08, 0.02);
-    this.pistol.rotation.x = Math.PI / 2;
-    this.muzzle.position.set(0, 0.012, 0.17);
-    this.pistol.add(this.muzzle);
-    right.add(this.pistol);
+  }
 
-    this.bat = new THREE.Group();
-    const batMesh = new THREE.Mesh(lathe([[0.001, -0.04], [0.017, -0.035], [0.014, 0], [0.016, 0.25], [0.028, 0.5], [0.034, 0.7], [0.032, 0.77], [0.001, 0.78]], 1, 14), mats.wood);
-    batMesh.castShadow = true;
-    this.bat.add(batMesh);
-    this.bat.position.set(0, -0.08, 0.02);
-    this.bat.rotation.x = Math.PI / 2;
-    right.add(this.bat);
+  /** Shows the model for a weapon in the right hand and moves the muzzle point onto it. */
+  private showWeapon(id: string | null): void {
+    if (id === this.shown) return;
+    if (this.shown) this.held.get(this.shown)!.visible = false;
+    this.shown = id;
+    if (!id) return;
+    let obj = this.held.get(id);
+    if (!obj) {
+      obj = weaponModel(id, this.mats);
+      this.held.set(id, obj);
+      this.arms[0]!.hand.add(obj);
+    }
+    obj.visible = true;
+    const tip = obj.getObjectByName('tip');
+    if (tip) {
+      this.muzzle.position.copy(tip.position);
+      obj.add(this.muzzle);
+    }
   }
 
   /** Poses the joints. dt is the frame time. */
   update(pose: CharacterPose, dt: number): void {
-    this.pistol.visible = pose.weapon === 'pistol9' || pose.weapon === 'revolver_npc';
-    this.bat.visible = pose.weapon === 'bat';
+    this.showWeapon(pose.weapon);
+    const hold = pose.weapon ? (WEAPONS[pose.weapon]?.hold ?? 'pistol') : null;
     const [armR, armL] = this.arms;
     const [legR, legL] = this.legs;
 
@@ -410,8 +429,24 @@ export class CharacterVisual {
     this.chest.rotation.x -= flinch;
     this.head.rotation.x = -pose.aimPitch * 0.4 - flinch * 0.5;
 
-    const gun = pose.weapon === 'pistol9' || pose.weapon === 'revolver_npc';
-    if (gun && pose.aiming) {
+    const gun = hold === 'pistol' || hold === 'long';
+    const dodge = pose.dodge !== undefined && pose.dodge >= 0 ? Math.sin(pose.dodge * Math.PI) : 0;
+    if (dodge > 0) {
+      // Low, quick sidestep: knees bent, body ducked.
+      this.hips.position.y -= dodge * 0.22;
+      this.chest.rotation.x += dodge * 0.45;
+      legR!.knee.rotation.x += dodge * 0.6;
+      legL!.knee.rotation.x += dodge * 0.6;
+    }
+    if (hold === 'long' && pose.aiming) {
+      // Shotgun shouldered: right hand on the grip, left hand forward on the pump.
+      const pitch = -Math.PI / 2 - pose.aimPitch + pose.recoil * 0.5;
+      armR!.shoulder.rotation.set(pitch + 0.25, 0.1, -0.35);
+      armR!.elbow.rotation.x = -0.55;
+      armL!.shoulder.rotation.set(pitch - 0.05, -0.75, 0);
+      armL!.elbow.rotation.x = -0.15;
+      this.chest.rotation.y = 0.3;
+    } else if (gun && pose.aiming) {
       // Two-handed grip pointing along the aim.
       const pitch = -Math.PI / 2 - pose.aimPitch + pose.recoil * 0.35;
       armR!.shoulder.rotation.set(pitch, 0.25, 0);
@@ -419,25 +454,126 @@ export class CharacterVisual {
       armL!.shoulder.rotation.set(pitch, -0.55, 0);
       armL!.elbow.rotation.x = -0.25;
       this.chest.rotation.y = 0.18;
-    } else if (pose.weapon === 'bat' && pose.swing >= 0) {
+    } else if ((hold === 'club' || hold === 'blade') && pose.swing >= 0) {
       const t = pose.swing;
       const wind = t < 0.3 ? t / 0.3 : 1 - (t - 0.3) / 0.7;
-      armR!.shoulder.rotation.set(-1.4 - wind * 0.8, 0, -0.9 + (1 - wind) * 1.4);
-      armR!.elbow.rotation.x = -0.6 * wind;
-      armL!.shoulder.rotation.set(-1.2 - wind * 0.6, 0, 0.6);
-      armL!.elbow.rotation.x = -0.6;
-      this.chest.rotation.y = 0.8 * wind - 0.6 * (1 - wind);
+      if (hold === 'blade') {
+        // A short drawn-back stab.
+        armR!.shoulder.rotation.set(-1.0 - (1 - wind) * 0.6, 0, -0.2 + wind * 0.4);
+        armR!.elbow.rotation.x = -1.6 * wind - 0.1;
+        armL!.shoulder.rotation.set(-0.9, 0, 0.4);
+        armL!.elbow.rotation.x = -1.3;
+        this.chest.rotation.y = 0.35 * wind - 0.35 * (1 - wind);
+      } else {
+        armR!.shoulder.rotation.set(-1.4 - wind * 0.8, 0, -0.9 + (1 - wind) * 1.4);
+        armR!.elbow.rotation.x = -0.6 * wind;
+        armL!.shoulder.rotation.set(-1.2 - wind * 0.6, 0, 0.6);
+        armL!.elbow.rotation.x = -0.6;
+        this.chest.rotation.y = 0.8 * wind - 0.6 * (1 - wind);
+      }
+    } else if (pose.block && (hold === 'club' || hold === 'blade')) {
+      // Guard up, weapon across the body.
+      armR!.shoulder.rotation.set(-1.75, 0, -0.55);
+      armR!.elbow.rotation.x = -1.25;
+      armL!.shoulder.rotation.set(-1.55, 0, 0.65);
+      armL!.elbow.rotation.x = -1.35;
+      this.chest.rotation.x += 0.12;
+      this.head.rotation.x += 0.12;
+    } else if (hold === 'long') {
+      // Carried low across the body.
+      armR!.shoulder.rotation.set(-0.55 + s * 0.1 * moving, 0, -0.25);
+      armR!.elbow.rotation.x = -0.9;
+      armL!.shoulder.rotation.set(-0.95 - s * 0.1 * moving, -0.5, 0.2);
+      armL!.elbow.rotation.x = -1.15;
     } else {
       armR!.shoulder.rotation.set(s * 0.5 * moving + (gun ? -0.25 : 0), 0, -0.08);
       armR!.elbow.rotation.x = -0.25 - (gun ? 0.5 : 0.1) * (1 - moving);
       armL!.shoulder.rotation.set(-s * 0.5 * moving, 0, 0.08);
       armL!.elbow.rotation.x = -0.25;
-      if (pose.weapon === 'bat') {
+      if (hold === 'club' || hold === 'blade') {
         armR!.shoulder.rotation.x -= 0.2;
-        armR!.elbow.rotation.x = -1.1;
+        armR!.elbow.rotation.x = hold === 'blade' ? -0.7 : -1.1;
       }
     }
   }
+}
+
+/**
+ * Weapon models, held in the right hand. Guns are built along +z (the barrel) and melee weapons
+ * along +y (the handle up), then turned to lie along the forearm. A child named "tip" marks a
+ * gun's muzzle.
+ */
+function weaponModel(id: string, mats: CharacterMaterials): THREE.Object3D {
+  const g = new THREE.Group();
+  const parts = new Parts();
+  const tip = new THREE.Object3D();
+  tip.name = 'tip';
+  const cyl = (r: number, l: number, seg = 10) => new THREE.CylinderGeometry(r, r, l, seg);
+  const box = (x: number, y: number, z: number) => new THREE.BoxGeometry(x, y, z);
+  const across = Math.PI / 2;
+  switch (id) {
+    case 'revolver38':
+    case 'revolver_npc': {
+      parts.add('metal', cyl(0.0085, 0.12), 0, 0.012, 0.1, across);
+      parts.add('metal', box(0.014, 0.008, 0.11), 0, 0.022, 0.1);
+      parts.add('metal', cyl(0.021, 0.042, 12), 0, 0.006, 0.02, across);
+      parts.add('metal', box(0.026, 0.04, 0.05), 0, 0.004, -0.015);
+      parts.add('metal', new THREE.TorusGeometry(0.016, 0.0035, 4, 12, Math.PI), 0, -0.03, 0.02, 0, across, Math.PI);
+      parts.add('belt', box(0.028, 0.1, 0.04), 0, -0.06, -0.04, -0.35);
+      tip.position.set(0, 0.012, 0.165);
+      break;
+    }
+    case 'shotgun':
+    case 'shotgun_npc': {
+      const sawn = id === 'shotgun_npc';
+      const len = sawn ? 0.38 : 0.62;
+      parts.add('metal', cyl(0.012, len), 0, 0.03, len / 2 - 0.05, across);
+      parts.add('metal', cyl(0.009, len - 0.08), 0, 0.006, len / 2 - 0.07, across);
+      parts.add('metal', box(0.034, 0.05, 0.16), 0, 0.012, -0.02);
+      parts.add('wood', box(0.04, 0.04, 0.16), 0, 0.0, sawn ? 0.16 : 0.24);
+      parts.add('wood', box(0.034, 0.07, sawn ? 0.1 : 0.3), 0, -0.03, sawn ? -0.14 : -0.24, -0.14);
+      parts.add('metal', new THREE.TorusGeometry(0.016, 0.0035, 4, 12, Math.PI), 0, -0.022, 0.0, 0, across, Math.PI);
+      tip.position.set(0, 0.03, len - 0.05);
+      break;
+    }
+    case 'pistol9': {
+      parts.add('metal', box(0.032, 0.036, 0.19), 0, 0.012, 0.06);
+      parts.add('metal', cyl(0.008, 0.02, 8), 0, 0.006, 0.16, across);
+      parts.add('metal', box(0.03, 0.035, 0.16), 0, -0.018, 0.05);
+      parts.add('belt', box(0.03, 0.11, 0.048), 0, -0.07, -0.005, -0.25);
+      parts.add('metal', new THREE.TorusGeometry(0.018, 0.004, 4, 12, Math.PI), 0, -0.035, 0.035, 0, across, Math.PI);
+      tip.position.set(0, 0.012, 0.17);
+      break;
+    }
+    case 'knife': {
+      parts.add('belt', box(0.022, 0.1, 0.03), 0, 0.02, 0);
+      parts.add('metal', box(0.004, 0.11, 0.024), 0, 0.125, 0.002);
+      parts.add('metal', new THREE.ConeGeometry(0.012, 0.03, 4), 0, 0.195, 0.002, 0, Math.PI / 4, 0, 0.35, 1, 1);
+      break;
+    }
+    case 'crowbar': {
+      parts.add('metal', cyl(0.011, 0.62, 8), 0, 0.27, 0);
+      parts.add('metal', new THREE.TorusGeometry(0.035, 0.011, 6, 10, Math.PI * 0.9), 0.035, 0.58, 0, 0, 0, 0);
+      parts.add('metal', box(0.03, 0.006, 0.02), -0.008, -0.045, 0, 0, 0, 0.5);
+      break;
+    }
+    case 'pipe_npc': {
+      parts.add('metal', cyl(0.017, 0.66, 10), 0, 0.27, 0);
+      parts.add('belt', cyl(0.02, 0.12, 10), 0, 0.0, 0);
+      break;
+    }
+    default: {
+      // Bat.
+      const bat = new THREE.Mesh(lathe([[0.001, -0.04], [0.017, -0.035], [0.014, 0], [0.016, 0.25], [0.028, 0.5], [0.034, 0.7], [0.032, 0.77], [0.001, 0.78]], 1, 14), mats.wood);
+      bat.castShadow = true;
+      g.add(bat);
+    }
+  }
+  parts.build(g, { ...mats.gunParts, wood: mats.wood });
+  g.add(tip);
+  g.position.set(0, -0.08, 0.02);
+  g.rotation.x = Math.PI / 2;
+  return g;
 }
 
 /** Shares materials between every character with the same colours. */
@@ -532,6 +668,7 @@ export class CharacterMaterials {
       sole: this.get('sole', () => new THREE.MeshStandardMaterial({ color: '#141210', roughness: 0.85 })),
       metal: this.get('metal', () => new THREE.MeshStandardMaterial({ color: '#8a8a86', roughness: 0.3, metalness: 0.9 })),
       belt: this.get('belt', () => new THREE.MeshPhysicalMaterial({ color: '#2a1d14', roughness: 0.45, clearcoat: 0.4 })),
+      wood: this.wood,
     };
   }
 }

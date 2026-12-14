@@ -1,4 +1,8 @@
+import type { ClockSnapshot } from './clock';
 import type { Vec3 } from '../core/math';
+
+/** What E acts on: a mission or job step, a job offer, a bed, a loot spot or a shop counter. */
+export type InteractKind = 'mission' | 'job' | 'giver' | 'sleep' | 'loot' | 'store';
 
 /** What the player wants to do this step, read from keyboard, mouse or gamepad. */
 export interface Actions {
@@ -16,8 +20,13 @@ export interface Actions {
   interactPressed: boolean;
   slot1Pressed: boolean;
   slot2Pressed: boolean;
+  slot3Pressed: boolean;
+  /** Quick sidestep that slips a melee swing. */
+  dodgePressed: boolean;
   swapPressed: boolean;
   healPressed: boolean;
+  /** Eat, drink or bandage, whichever is needed most. */
+  usePressed: boolean;
 }
 
 export const NO_ACTIONS: Actions = {
@@ -34,8 +43,11 @@ export const NO_ACTIONS: Actions = {
   interactPressed: false,
   slot1Pressed: false,
   slot2Pressed: false,
+  slot3Pressed: false,
+  dodgePressed: false,
   swapPressed: false,
   healPressed: false,
+  usePressed: false,
 };
 
 export interface PlayerState {
@@ -67,6 +79,13 @@ export interface PlayerState {
   reserve: Record<string, number>;
   medkits: number;
   healLeft: number;
+  /** Carried items by id, and dollars. */
+  items: Record<string, number>;
+  cash: number;
+  /** 100 is fed and watered, 0 is starving or parched. */
+  hunger: number;
+  thirst: number;
+  bleeding: boolean;
   fireCooldown: number;
   reloadTimer: number;
   /** Extra spread in degrees from recent shots. */
@@ -75,7 +94,15 @@ export interface PlayerState {
   sinceAttack: number;
   swingTimer: number;
   swingHitDone: boolean;
+  /** Holding a melee weapon up to take a hit (aim button with a melee weapon). */
+  blocking: boolean;
+  /** Seconds left in a dodge, and its direction. */
+  dodgeTimer: number;
+  dodgeX: number;
+  dodgeZ: number;
   interactTarget: string | null;
+  /** What the target is: a mission step, a spot to search, or a shop counter. */
+  interactKind: InteractKind | null;
   holdProgress: number;
   stepDistance: number;
   /** Recoil the camera should apply this frame (degrees), consumed by input. */
@@ -119,8 +146,16 @@ export interface Enemy {
   retreated: boolean;
   hitTimer: number;
   diedAt: number;
-  /** Set for one step when firing, for muzzle flash. */
+  /** Set for one step when firing, for muzzle flash; for melee, when the swing lands. */
   firedAt: number;
+  /** Melee: seconds left winding up a swing, the player's cue to block or dodge. */
+  windup: number;
+  /** Knocked off balance by a blocked swing or a hard hit. */
+  stagger: number;
+  patrol: Vec3[];
+  patrolIndex: number;
+  /** Seconds to stand at a patrol point. */
+  patrolWait: number;
 }
 
 export interface Stats {
@@ -132,15 +167,25 @@ export interface Stats {
 }
 
 export interface Snapshot {
-  version: 1;
+  version: 2;
   savedAt: number;
+  /** The chapter, and which of its main missions is being played. */
+  campaignId: string;
+  mainIndex: number;
   missionId: string;
   stepIndex: number;
+  /** Side jobs under way (job id to step) and the ones finished. */
+  sides: Record<string, number>;
+  sidesDone: string[];
   /** True for a checkpoint taken before the step's start actions ran; they run again on load. */
   pendingOnStart: boolean;
   flags: string[];
   time: number;
+  /** Time of day and weather; missing in saves from the one-block prototype. */
+  clock?: ClockSnapshot;
   taken: string[];
+  /** Game minute each loot spot was last searched; missing in older saves. */
+  searched?: Record<string, number>;
   stats: Stats;
   player: {
     pos: Vec3;
@@ -152,8 +197,15 @@ export interface Snapshot {
     mag: Record<string, number>;
     reserve: Record<string, number>;
     medkits: number;
+    /** Survival state; missing in saves from the one-block prototype. */
+    items?: Record<string, number>;
+    cash?: number;
+    hunger?: number;
+    thirst?: number;
+    bleeding?: boolean;
   };
-  enemies: { id: string; pos: Vec3; health: number }[];
+  /** `alerted` false for someone still on patrol; missing in older saves, which kept only fights. */
+  enemies: { id: string; pos: Vec3; health: number; alerted?: boolean }[];
 }
 
 export type GameStatus = 'playing' | 'dead' | 'complete';

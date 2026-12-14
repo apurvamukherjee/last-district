@@ -1,6 +1,6 @@
 import type { Vec3 } from '../core/math';
 import { PROP_BOXES } from '../content/propShapes';
-import type { BuildingDef, LevelDef } from '../content/schemas';
+import type { BuildingDef, LevelDef, RectDef } from '../content/schemas';
 import type { PhysicsWorld } from '../physics/PhysicsWorld';
 
 export const SIDEWALK_HEIGHT = 0.15;
@@ -50,7 +50,21 @@ export function interiorWalls(b: BuildingDef): WorldBox[] {
   return out;
 }
 
-/** Everything solid in the level, as boxes. Shared by physics and the debug view. */
+/** Raised sidewalks of a street or the four corners of a junction, in the level's own frame. */
+export function sidewalkRects(level: LevelDef): RectDef[] {
+  if (level.kind === 'junction') {
+    const out: RectDef[] = [];
+    for (const sx of [1, -1]) for (const sz of [1, -1]) out.push({ x0: sx > 0 ? 5 : -8, x1: sx > 0 ? 8 : -5, z0: sz > 0 ? 5 : -8, z1: sz > 0 ? 8 : -5 });
+    return out;
+  }
+  const h = level.span / 2;
+  return [
+    { x0: -h, x1: h, z0: 5, z1: 8 },
+    { x0: -h, x1: h, z0: -8, z1: -5 },
+  ];
+}
+
+/** Everything solid in the level apart from the ground, as boxes in its own frame. Shared by physics and the debug view. */
 export function levelBoxes(level: LevelDef): WorldBox[] {
   const out: WorldBox[] = [];
   const aabb = (x0: number, x1: number, y0: number, y1: number, z0: number, z1: number) =>
@@ -59,9 +73,7 @@ export function levelBoxes(level: LevelDef): WorldBox[] {
       half: { x: (x1 - x0) / 2, y: (y1 - y0) / 2, z: (z1 - z0) / 2 },
       rotY: 0,
     });
-  aabb(-120, 120, -1, 0, -80, 80);
-  aabb(-78, 78, 0, SIDEWALK_HEIGHT, 5, 8);
-  aabb(-78, 78, 0, SIDEWALK_HEIGHT, -8, -5);
+  for (const r of sidewalkRects(level)) aabb(r.x0, r.x1, 0, SIDEWALK_HEIGHT, r.z0, r.z1);
   for (const b of level.buildings) {
     if (b.interior) {
       out.push(...interiorWalls(b));
@@ -86,6 +98,6 @@ export function levelBoxes(level: LevelDef): WorldBox[] {
   return out;
 }
 
-export function buildLevelPhysics(level: LevelDef, physics: PhysicsWorld): void {
-  for (const b of levelBoxes(level)) physics.addStaticBox(b.center, b.half, b.rotY);
+export function buildPhysics(boxes: WorldBox[], physics: PhysicsWorld): void {
+  for (const b of boxes) physics.addStaticBox(b.center, b.half, b.rotY);
 }

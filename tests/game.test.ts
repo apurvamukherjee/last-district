@@ -17,10 +17,10 @@ describe('level and navigation', () => {
 
   it('places plenty of cover points, none inside walls', async () => {
     const g = await newGame();
-    expect(g.cover.length).toBeGreaterThan(40);
+    expect(g.cover.filter((c) => Math.abs(c.pos.x) < 78 && Math.abs(c.pos.z) < 30).length).toBeGreaterThan(40);
     for (const c of g.cover) {
-      expect(c.pos.x).toBeGreaterThan(-70);
-      expect(c.pos.x).toBeLessThan(70);
+      expect(c.pos.x).toBeGreaterThan(g.level.bounds.x0);
+      expect(c.pos.x).toBeLessThan(g.level.bounds.x1);
     }
   });
 

@@ -1,5 +1,6 @@
 import { openDB, type IDBPDatabase } from 'idb';
 import type { Snapshot } from '../sim/types';
+import { migrateSnapshot } from './migrate';
 
 export type Slot = 'checkpoint' | 'manual';
 
@@ -37,8 +38,7 @@ export class IdbSaveStore implements SaveStore {
   }
 
   async read(slot: Slot): Promise<Snapshot | null> {
-    const s = (await (await this.db).get(STORE, slot)) as Snapshot | undefined;
-    return s && s.version === 1 ? s : null;
+    return migrateSnapshot(await (await this.db).get(STORE, slot));
   }
 
   async latest(): Promise<SaveEntry | null> {

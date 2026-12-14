@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import {
+  bag,
   debug,
   debugOn,
   errorText,
@@ -24,15 +25,20 @@ export interface UiActions {
   save(): Promise<string>;
   quit(): void;
   applySettings(s: Settings): void;
+  useItem(id: string): void;
+  buyItem(id: string): void;
+  sellItem(id: string): void;
+  closeBag(): void;
+  closeMap(): void;
+  /** Draws the minimap into the HUD's canvas, or the full map into the map screen's. */
+  drawMap(canvas: HTMLCanvasElement, full: boolean): void;
 }
-
-const WEAPON_NAMES: Record<string, string> = { pistol9: '9MM PISTOL', bat: 'BAT' };
 
 export function App({ actions }: { actions: UiActions }) {
   const s = screen.value;
   return (
     <div class="ui">
-      {(s === 'playing' || s === 'paused') && <Hud />}
+      {(s === 'playing' || s === 'paused' || s === 'bag') && <Hud actions={actions} />}
       {s === 'playing' && !locked.value && (
         <div class="click-to-play" onClick={() => actions.resume()}>
           Click to take control
@@ -43,6 +49,8 @@ export function App({ actions }: { actions: UiActions }) {
       {s === 'loading' && <Loading />}
       {s === 'menu' && <MainMenu actions={actions} />}
       {s === 'paused' && <PauseMenu actions={actions} />}
+      {s === 'bag' && <BagScreen actions={actions} />}
+      {s === 'map' && <MapScreen actions={actions} />}
       {s === 'dead' && <DeathScreen actions={actions} />}
       {s === 'complete' && <Results actions={actions} />}
       {s === 'error' && <ErrorScreen />}
@@ -75,7 +83,7 @@ function MainMenu({ actions }: { actions: UiActions }) {
           <Btn onClick={() => (panel.value = 'controls')}>Controls</Btn>
           <Btn onClick={() => (panel.value = 'settings')}>Settings</Btn>
         </nav>
-        <div class="fine">Prototype build · one block · about ten minutes</div>
+        <div class="fine">Phase 2 build · Kettle Row district · Chapter 1</div>
       </div>
     </div>
   );
@@ -123,9 +131,9 @@ function Results({ actions }: { actions: UiActions }) {
   return (
     <div class="screen dim">
       <div class="panel-box wide">
-        <div class="kicker">MISSION COMPLETE</div>
-        <div class="heading">First Night</div>
-        <div class="muted">Kettle Row has power again. Someone cut it on purpose.</div>
+        <div class="kicker">CHAPTER 1 COMPLETE</div>
+        <div class="heading">Brownout</div>
+        <div class="muted">Tomas went down into the metro on a Kestrel job and never came back up. Chapter 2 follows him under Kettle Row.</div>
         <table class="stats">
           <tbody>
             <tr><td>Time</td><td>{mm}:{ss}</td></tr>
@@ -164,8 +172,13 @@ function Controls() {
     ['Fire / swing', 'Left mouse', 'Right trigger'],
     ['Reload', 'R', 'Right bumper'],
     ['Use (hold for switches)', 'E', 'X'],
-    ['Pistol / bat', '1 / 2, or Q to swap', 'Y'],
+    ['Handguns / shotgun / melee', '1 / 2 / 3, or Q to cycle', 'Y'],
+    ['Block (melee)', 'Right mouse', 'Left trigger'],
+    ['Dodge', 'V or Alt', 'Right stick click'],
     ['Use a medkit', 'H', 'Left bumper'],
+    ['Eat, drink or bandage', 'G', 'D-pad down'],
+    ['Bag', 'Tab', 'View'],
+    ['Map', 'M', 'Touchpad'],
     ['Pause', 'Esc', 'Start'],
     ['Performance overlay', 'F3', ''],
   ];
@@ -244,32 +257,105 @@ function Btn({ onClick, children }: { onClick: () => void; children: preact.Comp
   );
 }
 
-function Hud() {
+function Minimap({ actions }: { actions: UiActions }) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  // Redrawn with every HUD update.
+  const h = hud.value;
+  useEffect(() => {
+    if (ref.current) actions.drawMap(ref.current, false);
+  }, [h]);
+  return <canvas ref={ref} class="minimap" width={360} height={360} />;
+}
+
+function MapScreen({ actions }: { actions: UiActions }) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    const draw = () => {
+      const c = ref.current;
+      if (!c) return;
+      const r = c.getBoundingClientRect();
+      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      c.width = Math.round(r.width * dpr);
+      c.height = Math.round(r.height * dpr);
+      actions.drawMap(c, true);
+    };
+    draw();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.code === 'Escape' || e.code === 'KeyM') {
+        e.preventDefault();
+        actions.closeMap();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('resize', draw);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('resize', draw);
+    };
+  }, []);
+  return (
+    <div class="screen dim map-screen">
+      <div class="map-head">
+        <div class="kicker">KETTLE ROW · PORT CALDER</div>
+        <div class="muted">M or Esc to close</div>
+      </div>
+      <canvas ref={ref} class="map-canvas" />
+      <div class="map-key">
+        <span><i class="k-you" /> You</span>
+        <span><i class="k-obj" /> Objective</span>
+        <span><i class="k-shop" /> Shop</span>
+        <span><i class="k-metro" /> Metro</span>
+        <span><i class="k-job" /> Side job</span>
+        <span><i class="k-offer" /> Job offered</span>
+        <span><i class="k-threat" /> Hunting you</span>
+      </div>
+      <button class="btn map-close" onClick={actions.closeMap}>Back to the street</button>
+    </div>
+  );
+}
+
+function Hud({ actions }: { actions: UiActions }) {
   const h = hud.value;
   if (!h) return null;
   const marker = h.marker;
   return (
     <div class="hud">
+      <Minimap actions={actions} />
       <div class={`vitals ${h.lowHealth ? 'low' : ''}`}>
         <Bar label="HEALTH" value={h.health} cls="hp" />
         <Bar label="STAMINA" value={h.stamina} cls="st" />
-        <div class="meds">MEDKITS {h.medkits}{h.healing ? ' · HEALING' : ''}</div>
+        <Bar label="FOOD" value={h.hunger} cls={`need ${h.hunger < 20 ? 'warn' : ''}`} />
+        <Bar label="WATER" value={h.thirst} cls={`need ${h.thirst < 20 ? 'warn' : ''}`} />
+        <div class="meds">
+          MEDKITS {h.medkits}{h.healing ? ' · HEALING' : ''} · ${h.cash}
+        </div>
+        {h.bleeding && <div class="bleed blink">BLEEDING</div>}
       </div>
       {h.weapon && (
         <div class="weapon">
-          <div class="wname">{WEAPON_NAMES[h.weapon] ?? h.weapon}</div>
-          {h.weapon === 'pistol9' && (
+          <div class="wname">{h.weaponName}</div>
+          {!h.gun && h.blocking && <div class="ammo small">GUARD UP</div>}
+          {h.gun && (
             <div class="ammo">
               {h.reloading ? <span class="blink">RELOADING</span> : <><b>{h.mag}</b> / {h.reserve}</>}
             </div>
           )}
         </div>
       )}
-      <div class="objective">
-        <div class="kicker">OBJECTIVE</div>
-        <div>{h.objective}</div>
+      <div class="clock">
+        <b>{h.clock}</b> {h.weather}
       </div>
-      {h.weapon !== null && <Crosshair spread={h.spread} aiming={h.aiming} melee={h.weapon === 'bat'} />}
+      <div class="objective">
+        <div class="kicker">{h.mission ? h.mission.toUpperCase() : 'OBJECTIVE'}</div>
+        <div>{h.objective}</div>
+        {h.jobs.map((j) => (
+          <div class="job" key={j.title}>
+            <div class="kicker">JOB · {j.title.toUpperCase()}</div>
+            <div>{j.objective}</div>
+          </div>
+        ))}
+      </div>
+      {h.weapon !== null && <Crosshair spread={h.spread} aiming={h.aiming} melee={!h.gun} />}
       <HitMarker />
       {marker && (
         <div class={`marker ${marker.onScreen ? '' : 'edge'}`} style={{ left: `${marker.x}px`, top: `${marker.y}px` }}>
@@ -286,6 +372,72 @@ function Hud() {
           )}
         </div>
       )}
+    </div>
+  );
+}
+
+function BagScreen({ actions }: { actions: UiActions }) {
+  const b = bag.value;
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.code === 'Escape' || e.code === 'Tab') {
+        e.preventDefault();
+        actions.closeBag();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+  if (!b) return null;
+  return (
+    <div class="screen dim">
+      <div class={`panel-box bag ${b.shop ? 'wide' : ''}`}>
+        <div class="bag-head">
+          <div class="heading">{b.shop ? b.shop.name : 'Bag'}</div>
+          <div class="bag-sum">
+            ${b.cash} · {b.weight.toFixed(1)} / {b.limit} kg
+          </div>
+        </div>
+        <div class="bag-needs">
+          <Bar label="FOOD" value={b.hunger} cls="need" />
+          <Bar label="WATER" value={b.thirst} cls="need" />
+          {b.bleeding && <div class="bleed">BLEEDING</div>}
+        </div>
+        <div class="bag-cols">
+          <div class="bag-col">
+            {b.shop && <div class="kicker">YOURS · THEY PAY</div>}
+            {b.rows.length === 0 && <div class="muted">Nothing but lint.</div>}
+            {b.rows.map((r) => (
+              <div class="bag-row" key={r.id}>
+                <div class="bag-name">
+                  {r.name} {r.n > 1 && <span class="muted">×{r.n}</span>}
+                  <div class="bag-detail">{r.detail}</div>
+                </div>
+                {r.usable && <button class="mini" onClick={() => actions.useItem(r.id)}>Use</button>}
+                {b.shop && <button class="mini" onClick={() => actions.sellItem(r.id)}>Sell ${r.price}</button>}
+              </div>
+            ))}
+          </div>
+          {b.shop && (
+            <div class="bag-col">
+              <div class="kicker">FOR SALE</div>
+              {b.shop.stock.map((r) => (
+                <div class="bag-row" key={r.id}>
+                  <div class="bag-name">
+                    {r.name}
+                    <div class="bag-detail">{r.detail}</div>
+                  </div>
+                  <button class="mini" disabled={b.cash < r.price} onClick={() => actions.buyItem(r.id)}>
+                    Buy ${r.price}
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+        <div class="muted bag-msg">{b.message || ' '}</div>
+        <Btn onClick={actions.closeBag}>Back to the street</Btn>
+      </div>
     </div>
   );
 }

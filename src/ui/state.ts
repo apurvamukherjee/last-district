@@ -1,6 +1,6 @@
 import { signal } from '@preact/signals';
 
-export type Screen = 'loading' | 'menu' | 'playing' | 'paused' | 'dead' | 'complete' | 'error';
+export type Screen = 'loading' | 'menu' | 'playing' | 'paused' | 'bag' | 'map' | 'dead' | 'complete' | 'error';
 export type Panel = null | 'controls' | 'settings';
 
 export interface Settings {
@@ -36,12 +36,19 @@ export interface HudState {
   health: number;
   stamina: number;
   weapon: string | null;
+  weaponName: string;
+  /** False for melee weapons, which show no ammo and a dot for a crosshair. */
+  gun: boolean;
+  blocking: boolean;
   mag: number;
   reserve: number;
   reloading: boolean;
   medkits: number;
   healing: boolean;
+  /** Title of the main mission, and the side jobs under way. */
+  mission: string;
   objective: string;
+  jobs: { title: string; objective: string }[];
   prompt: { text: string; hold: boolean; progress: number } | null;
   /** Crosshair gap in pixels. */
   spread: number;
@@ -49,6 +56,36 @@ export interface HudState {
   marker: { x: number; y: number; dist: number; onScreen: boolean } | null;
   lowHealth: boolean;
   combat: boolean;
+  /** "21:07" and the weather in a word. */
+  clock: string;
+  weather: string;
+  hunger: number;
+  thirst: number;
+  bleeding: boolean;
+  cash: number;
+}
+
+export interface BagRow {
+  id: string;
+  name: string;
+  n: number;
+  /** "Food +34", "Stops bleeding" and the like. */
+  detail: string;
+  /** Price a shop pays, or charges in the stock list. */
+  price: number;
+  usable: boolean;
+}
+
+export interface BagState {
+  rows: BagRow[];
+  cash: number;
+  weight: number;
+  limit: number;
+  hunger: number;
+  thirst: number;
+  bleeding: boolean;
+  shop: { id: string; name: string; stock: BagRow[] } | null;
+  message: string;
 }
 
 export interface Line {
@@ -70,3 +107,4 @@ export const debug = signal({ fps: 0, ms: 0, drawCalls: 0, triangles: 0, pos: ''
 export const results = signal<{ time: number; accuracy: number; headshots: number; damage: number; kills: number } | null>(null);
 export const errorText = signal('');
 export const locked = signal(false);
+export const bag = signal<BagState | null>(null);
