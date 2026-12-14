@@ -531,7 +531,7 @@ export function updateLamps(w: WorldVisual, time: number, restored: boolean, dt:
     l.level += (target - l.level) * Math.min(1, dt * rate);
     if (l.light) l.light.intensity = LAMP_CANDELA * l.level;
     (l.bulb.material as THREE.MeshStandardMaterial).emissiveIntensity = 9 * l.level;
-    (l.cone.material as THREE.MeshBasicMaterial).opacity = 0.11 * l.level;
+    (l.cone.material as THREE.MeshBasicMaterial).opacity = 0.045 * l.level;
     w.glows[i]!.level = l.level;
   });
   for (const r of w.restorables) r.mat.emissiveIntensity += ((restored ? r.on : 0) - r.mat.emissiveIntensity) * Math.min(1, dt * 1.5);

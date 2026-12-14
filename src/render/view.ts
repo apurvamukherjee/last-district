@@ -54,8 +54,8 @@ export class View {
 
   constructor(readonly canvas: HTMLCanvasElement) {
     this.renderer = new THREE.WebGPURenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-    this.renderer.toneMapping = THREE.AgXToneMapping;
-    this.renderer.toneMappingExposure = 1.6;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.35;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
   }
@@ -69,7 +69,7 @@ export class View {
     this.scene.backgroundIntensity = 0.9;
     this.scene.environment = sky;
     this.scene.environmentIntensity = 0.7;
-    this.scene.fog = new THREE.FogExp2('#1b2232', 0.017);
+    this.scene.fog = new THREE.FogExp2('#131926', 0.012);
     this.scene.add(new THREE.HemisphereLight('#5d74a6', '#2a1f16', 1.15));
     this.moon.position.set(-30, 50, 20);
     this.moon.castShadow = true;
@@ -96,9 +96,8 @@ export class View {
     // Grade: cool, slightly lifted shadows and warm highlights, a touch less saturation, then
     // fine film grain so flat areas don't band.
     const l = luminance(lit.rgb);
-    const shadows = vec3(0.012, 0.018, 0.03).mul(smoothstep(float(0.35), float(0), l));
-    const tinted = lit.rgb.mul(mix(vec3(0.94, 0.98, 1.06), vec3(1.05, 1.0, 0.92), smoothstep(float(0.1), float(0.8), l))).add(shadows);
-    const desat = mix(vec3(l), tinted, float(0.9));
+    const tinted = lit.rgb.mul(mix(vec3(0.94, 0.98, 1.06), vec3(1.05, 1.0, 0.92), smoothstep(float(0.1), float(0.8), l)));
+    const desat = mix(vec3(l), tinted, float(0.95));
     // Per-pixel grain: seed from the pixel's own coordinates and the frame time.
     const seed = screenCoordinate.x.add(screenCoordinate.y.mul(8192)).add(time.mul(60).floor().mul(91711));
     const grain = hash(seed).sub(0.5).mul(0.012);

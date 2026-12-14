@@ -193,11 +193,11 @@ export class CharacterVisual {
     this.hips.add(this.chest);
     const cp = new Parts();
     const torso: [number, number][] = [
-      [0.001, -0.02], [0.17, -0.02], [0.172, 0.1], [0.19, 0.24], [0.205, 0.36], [0.205, 0.44], [0.18, 0.52], [0.12, 0.57], [0.07, 0.6], [0.001, 0.6],
+      [0.001, -0.02], [0.175, -0.02], [0.178, 0.1], [0.2, 0.24], [0.22, 0.36], [0.225, 0.44], [0.21, 0.5], [0.16, 0.56], [0.08, 0.6], [0.001, 0.6],
     ];
-    cp.add('top', lathe(torso, 0.62, 28));
-    // Shoulder caps so sleeves blend into the torso.
-    for (const sx of [-1, 1]) cp.add('top', new THREE.SphereGeometry(0.082, 16, 12), sx * 0.255, 0.5, 0, 0, 0, sx * 0.3, 1, 0.9, 1);
+    cp.add('top', lathe(torso, 0.64, 28));
+    // Deltoids: flattened caps that carry the shoulder line out to the sleeves.
+    for (const sx of [-1, 1]) cp.add('top', new THREE.SphereGeometry(1, 16, 12), sx * 0.215, 0.49, -0.005, 0, 0, sx * 0.45, 0.085, 0.065, 0.085);
     // Collar: a flared band standing round the neck, open at the front.
     const collar = new THREE.CylinderGeometry(0.085, 0.11, 0.08, 20, 1, true, Math.PI * 0.12, Math.PI * 1.76);
     cp.add('top', collar, 0, 0.6, 0, 0, Math.PI, 0, 1, 1, 0.9);
@@ -468,9 +468,9 @@ export class CharacterMaterials {
         normalMap: normal,
         normalScale: new THREE.Vector2(0.8, 0.8),
         roughness: kind === 'leather' ? 0.42 : 0.82,
-        sheen: kind === 'leather' ? 0 : 0.6,
-        sheenRoughness: 0.6,
-        sheenColor: new THREE.Color(color).lerp(new THREE.Color('#ffffff'), 0.3),
+        sheen: kind === 'leather' ? 0 : 0.3,
+        sheenRoughness: 0.7,
+        sheenColor: new THREE.Color(color).lerp(new THREE.Color('#ffffff'), 0.15),
         clearcoat: wet,
         clearcoatRoughness: 0.35,
       });

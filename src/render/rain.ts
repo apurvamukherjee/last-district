@@ -119,12 +119,13 @@ export class Rain {
       const dy = wy - cam.y;
       const dz = wz - cam.z;
       const d = Math.sqrt(dx * dx + dy * dy + dz * dz);
-      if (d < 0.6) continue;
+      if (d < 1.2) continue;
       // Keep distant streaks at least a pixel wide but dimmer, so they read as a soft curtain.
       const width = Math.max(0.011, d * 0.0011);
-      const fade = (0.011 / width) * Math.min(1, (22 - d) / 6);
+      // Drops right by the lens are a blur, not a line: fade them in over the first few metres.
+      const fade = (0.011 / width) * Math.min(1, (22 - d) / 6) * Math.min(1, (d - 1.2) / 3);
       if (fade <= 0) continue;
-      const len = 0.42 + (i % 7) * 0.05;
+      const len = 0.26 + (i % 7) * 0.03;
       this.light(wx, wy, wz, this.tmpC);
       const r = (0.1 + this.tmpC.r) * fade;
       const g = (0.115 + this.tmpC.g) * fade;
@@ -153,11 +154,11 @@ export class Rain {
   private splash(x: number, y: number, z: number, inWater: boolean): void {
     const c = new THREE.Color();
     this.light(x, y + 0.3, z, c);
-    c.r += 0.16;
-    c.g += 0.18;
-    c.b += 0.21;
+    c.r = (c.r + 0.08) * 0.6;
+    c.g = (c.g + 0.09) * 0.6;
+    c.b = (c.b + 0.1) * 0.6;
     if (this.ringPool.length < 700 && (inWater || Math.random() < 0.35)) {
-      this.ringPool.push({ x, y, z, age: 0, life: inWater ? 0.55 + Math.random() * 0.3 : 0.18, size: inWater ? 0.32 + Math.random() * 0.2 : 0.12, b: inWater ? 1.1 : 0.7, c });
+      this.ringPool.push({ x, y, z, age: 0, life: inWater ? 0.55 + Math.random() * 0.3 : 0.18, size: inWater ? 0.16 + Math.random() * 0.12 : 0.07, b: inWater ? 0.9 : 0.5, c });
     }
     if (!inWater && this.crownPool.length < 1150) {
       const n = 2 + Math.floor(Math.random() * 3);
