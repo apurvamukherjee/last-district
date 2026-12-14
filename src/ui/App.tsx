@@ -1,0 +1,358 @@
+import { useEffect, useState } from 'preact/hooks';
+import {
+  debug,
+  debugOn,
+  errorText,
+  hasSave,
+  hitMarker,
+  hud,
+  locked,
+  panel,
+  results,
+  screen,
+  settings,
+  subtitles,
+  toast,
+  type Settings,
+} from './state';
+
+export interface UiActions {
+  newGame(): void;
+  continueGame(): void;
+  resume(): void;
+  restartCheckpoint(): void;
+  save(): Promise<string>;
+  quit(): void;
+  applySettings(s: Settings): void;
+}
+
+const WEAPON_NAMES: Record<string, string> = { pistol9: '9MM PISTOL', bat: 'BAT' };
+
+export function App({ actions }: { actions: UiActions }) {
+  const s = screen.value;
+  return (
+    <div class="ui">
+      {(s === 'playing' || s === 'paused') && <Hud />}
+      {s === 'playing' && !locked.value && (
+        <div class="click-to-play" onClick={() => actions.resume()}>
+          Click to take control
+        </div>
+      )}
+      <Subtitles />
+      <Toast />
+      {s === 'loading' && <Loading />}
+      {s === 'menu' && <MainMenu actions={actions} />}
+      {s === 'paused' && <PauseMenu actions={actions} />}
+      {s === 'dead' && <DeathScreen actions={actions} />}
+      {s === 'complete' && <Results actions={actions} />}
+      {s === 'error' && <ErrorScreen />}
+      {panel.value === 'controls' && <Controls />}
+      {panel.value === 'settings' && <SettingsPanel actions={actions} />}
+      {debugOn.value && <Debug />}
+    </div>
+  );
+}
+
+function Loading() {
+  return (
+    <div class="screen center">
+      <div class="title small">LAST DISTRICT</div>
+      <div class="muted blink">Loading Kettle Row…</div>
+    </div>
+  );
+}
+
+function MainMenu({ actions }: { actions: UiActions }) {
+  return (
+    <div class="screen menu">
+      <div class="menu-col">
+        <div class="kicker">PORT CALDER · WINTER 1994</div>
+        <div class="title">LAST DISTRICT</div>
+        <div class="tagline">The lights went out on Kettle Row three nights ago. Nobody says why.</div>
+        <nav class="buttons">
+          {hasSave.value && <Btn onClick={actions.continueGame}>Continue</Btn>}
+          <Btn onClick={actions.newGame}>New game</Btn>
+          <Btn onClick={() => (panel.value = 'controls')}>Controls</Btn>
+          <Btn onClick={() => (panel.value = 'settings')}>Settings</Btn>
+        </nav>
+        <div class="fine">Prototype build · one block · about ten minutes</div>
+      </div>
+    </div>
+  );
+}
+
+function PauseMenu({ actions }: { actions: UiActions }) {
+  const [msg, setMsg] = useState('');
+  return (
+    <div class="screen dim">
+      <div class="panel-box">
+        <div class="heading">PAUSED</div>
+        <nav class="buttons">
+          <Btn onClick={actions.resume}>Resume</Btn>
+          <Btn onClick={async () => setMsg(await actions.save())}>Save game</Btn>
+          <Btn onClick={actions.restartCheckpoint}>Restart from checkpoint</Btn>
+          <Btn onClick={() => (panel.value = 'controls')}>Controls</Btn>
+          <Btn onClick={() => (panel.value = 'settings')}>Settings</Btn>
+          <Btn onClick={actions.quit}>Quit to menu</Btn>
+        </nav>
+        {msg && <div class="muted">{msg}</div>}
+      </div>
+    </div>
+  );
+}
+
+function DeathScreen({ actions }: { actions: UiActions }) {
+  return (
+    <div class="screen dead">
+      <div class="panel-box">
+        <div class="heading red">YOU DIDN'T MAKE IT</div>
+        <nav class="buttons">
+          <Btn onClick={actions.restartCheckpoint}>Try again from checkpoint</Btn>
+          <Btn onClick={actions.quit}>Quit to menu</Btn>
+        </nav>
+      </div>
+    </div>
+  );
+}
+
+function Results({ actions }: { actions: UiActions }) {
+  const r = results.value;
+  if (!r) return null;
+  const mm = Math.floor(r.time / 60);
+  const ss = Math.floor(r.time % 60).toString().padStart(2, '0');
+  return (
+    <div class="screen dim">
+      <div class="panel-box wide">
+        <div class="kicker">MISSION COMPLETE</div>
+        <div class="heading">First Night</div>
+        <div class="muted">Kettle Row has power again. Someone cut it on purpose.</div>
+        <table class="stats">
+          <tbody>
+            <tr><td>Time</td><td>{mm}:{ss}</td></tr>
+            <tr><td>Accuracy</td><td>{Math.round(r.accuracy * 100)}%</td></tr>
+            <tr><td>Headshots</td><td>{r.headshots}</td></tr>
+            <tr><td>Crew stopped</td><td>{r.kills}</td></tr>
+            <tr><td>Damage taken</td><td>{Math.round(r.damage)}</td></tr>
+          </tbody>
+        </table>
+        <nav class="buttons">
+          <Btn onClick={actions.newGame}>Play again</Btn>
+          <Btn onClick={actions.quit}>Main menu</Btn>
+        </nav>
+      </div>
+    </div>
+  );
+}
+
+function ErrorScreen() {
+  return (
+    <div class="screen center">
+      <div class="heading red">This browser couldn't start the game</div>
+      <div class="muted pre">{errorText.value}</div>
+    </div>
+  );
+}
+
+function Controls() {
+  const rows: [string, string, string][] = [
+    ['Move', 'W A S D', 'Left stick'],
+    ['Look', 'Mouse', 'Right stick'],
+    ['Sprint', 'Shift', 'Left stick click'],
+    ['Crouch', 'C or Ctrl', 'B'],
+    ['Jump', 'Space', 'A'],
+    ['Aim', 'Right mouse', 'Left trigger'],
+    ['Fire / swing', 'Left mouse', 'Right trigger'],
+    ['Reload', 'R', 'Right bumper'],
+    ['Use (hold for switches)', 'E', 'X'],
+    ['Pistol / bat', '1 / 2, or Q to swap', 'Y'],
+    ['Use a medkit', 'H', 'Left bumper'],
+    ['Pause', 'Esc', 'Start'],
+    ['Performance overlay', 'F3', ''],
+  ];
+  return (
+    <div class="screen dim" onClick={() => (panel.value = null)}>
+      <div class="panel-box wide" onClick={(e) => e.stopPropagation()}>
+        <div class="heading">Controls</div>
+        <table class="stats controls">
+          <thead>
+            <tr><td></td><td>Keyboard and mouse</td><td>Controller</td></tr>
+          </thead>
+          <tbody>
+            {rows.map(([a, k, g]) => (
+              <tr key={a}><td>{a}</td><td>{k}</td><td>{g}</td></tr>
+            ))}
+          </tbody>
+        </table>
+        <Btn onClick={() => (panel.value = null)}>Back</Btn>
+      </div>
+    </div>
+  );
+}
+
+function SettingsPanel({ actions }: { actions: UiActions }) {
+  const s = settings.value;
+  const set = (patch: Partial<Settings>) => actions.applySettings({ ...s, ...patch });
+  return (
+    <div class="screen dim" onClick={() => (panel.value = null)}>
+      <div class="panel-box wide" onClick={(e) => e.stopPropagation()}>
+        <div class="heading">Settings</div>
+        <label class="row">
+          <span>Mouse sensitivity</span>
+          <input type="range" min={0.3} max={3} step={0.05} value={s.sensitivity} onInput={(e) => set({ sensitivity: +(e.target as HTMLInputElement).value })} />
+          <span class="val">{s.sensitivity.toFixed(2)}</span>
+        </label>
+        <label class="row">
+          <span>Invert look up and down</span>
+          <input type="checkbox" checked={s.invertY} onChange={(e) => set({ invertY: (e.target as HTMLInputElement).checked })} />
+        </label>
+        <label class="row">
+          <span>Volume</span>
+          <input type="range" min={0} max={1} step={0.05} value={s.volume} onInput={(e) => set({ volume: +(e.target as HTMLInputElement).value })} />
+          <span class="val">{Math.round(s.volume * 100)}</span>
+        </label>
+        <div class="row">
+          <span>Graphics</span>
+          <Seg options={['low', 'medium', 'high']} value={s.quality} onPick={(q) => set({ quality: q as Settings['quality'] })} />
+        </div>
+        <div class="row">
+          <span>Difficulty (next new game)</span>
+          <Seg options={['easy', 'normal', 'hard']} value={s.difficulty} onPick={(d) => set({ difficulty: d as Settings['difficulty'] })} />
+        </div>
+        <Btn onClick={() => (panel.value = null)}>Back</Btn>
+      </div>
+    </div>
+  );
+}
+
+function Seg({ options, value, onPick }: { options: string[]; value: string; onPick: (v: string) => void }) {
+  return (
+    <span class="seg">
+      {options.map((o) => (
+        <button key={o} class={o === value ? 'on' : ''} onClick={() => onPick(o)}>
+          {o}
+        </button>
+      ))}
+    </span>
+  );
+}
+
+function Btn({ onClick, children }: { onClick: () => void; children: preact.ComponentChildren }) {
+  return (
+    <button class="btn" onClick={onClick}>
+      {children}
+    </button>
+  );
+}
+
+function Hud() {
+  const h = hud.value;
+  if (!h) return null;
+  const marker = h.marker;
+  return (
+    <div class="hud">
+      <div class={`vitals ${h.lowHealth ? 'low' : ''}`}>
+        <Bar label="HEALTH" value={h.health} cls="hp" />
+        <Bar label="STAMINA" value={h.stamina} cls="st" />
+        <div class="meds">MEDKITS {h.medkits}{h.healing ? ' · HEALING' : ''}</div>
+      </div>
+      {h.weapon && (
+        <div class="weapon">
+          <div class="wname">{WEAPON_NAMES[h.weapon] ?? h.weapon}</div>
+          {h.weapon === 'pistol9' && (
+            <div class="ammo">
+              {h.reloading ? <span class="blink">RELOADING</span> : <><b>{h.mag}</b> / {h.reserve}</>}
+            </div>
+          )}
+        </div>
+      )}
+      <div class="objective">
+        <div class="kicker">OBJECTIVE</div>
+        <div>{h.objective}</div>
+      </div>
+      {h.weapon !== null && <Crosshair spread={h.spread} aiming={h.aiming} melee={h.weapon === 'bat'} />}
+      <HitMarker />
+      {marker && (
+        <div class={`marker ${marker.onScreen ? '' : 'edge'}`} style={{ left: `${marker.x}px`, top: `${marker.y}px` }}>
+          <div class="diamond" />
+          <div class="mdist">{Math.round(marker.dist)} m</div>
+        </div>
+      )}
+      {h.prompt && (
+        <div class="prompt">
+          <span class="key">E</span> {h.prompt.hold ? 'Hold to ' : ''}
+          {h.prompt.text}
+          {h.prompt.hold && h.prompt.progress > 0 && (
+            <div class="hold"><div style={{ width: `${Math.round(h.prompt.progress * 100)}%` }} /></div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Bar({ label, value, cls }: { label: string; value: number; cls: string }) {
+  return (
+    <div class={`bar ${cls}`}>
+      <span>{label}</span>
+      <div class="track"><div class="fill" style={{ width: `${Math.max(0, Math.min(100, value))}%` }} /></div>
+    </div>
+  );
+}
+
+function Crosshair({ spread, aiming, melee }: { spread: number; aiming: boolean; melee: boolean }) {
+  if (melee) return <div class="crosshair dot" />;
+  const g = Math.round(spread);
+  return (
+    <div class={`crosshair ${aiming ? 'aim' : ''}`}>
+      <i style={{ transform: `translate(-50%, ${-g - 8}px)` }} />
+      <i style={{ transform: `translate(-50%, ${g}px)` }} />
+      <i class="h" style={{ transform: `translate(${-g - 8}px, -50%)` }} />
+      <i class="h" style={{ transform: `translate(${g}px, -50%)` }} />
+    </div>
+  );
+}
+
+function HitMarker() {
+  const m = hitMarker.value;
+  const [shown, setShown] = useState<number | null>(null);
+  useEffect(() => {
+    if (!m) return;
+    setShown(m.id);
+    const t = setTimeout(() => setShown(null), 160);
+    return () => clearTimeout(t);
+  }, [m?.id]);
+  if (!m || shown !== m.id) return null;
+  return <div class={`hitmarker ${m.head ? 'head' : ''} ${m.kill ? 'kill' : ''}`}>✕</div>;
+}
+
+function Subtitles() {
+  const lines = subtitles.value;
+  if (!lines.length) return null;
+  return (
+    <div class="subtitles">
+      {lines.map((l) => (
+        <div key={l.id} class="line">
+          <span class="speaker">{l.speaker}:</span> {l.text}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function Toast() {
+  const t = toast.value;
+  if (!t) return null;
+  return <div class="toast" key={t.id}>{t.text}</div>;
+}
+
+function Debug() {
+  const d = debug.value;
+  return (
+    <div class="debug">
+      <div>{d.fps} fps · {d.ms.toFixed(1)} ms</div>
+      <div>{d.drawCalls} draw calls · {Math.round(d.triangles / 1000)}k triangles</div>
+      <div>{d.backend}</div>
+      <div>{d.pos}</div>
+    </div>
+  );
+}
