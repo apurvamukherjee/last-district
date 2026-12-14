@@ -207,6 +207,38 @@ export function addProp(batch: MeshBatcher, p: PropDef): void {
       part('chrome', box(0.02, 1.4, 0.02), 0.82, 1.55, -0.34);
       break;
     }
+    case 'firebarrel': {
+      // An oil drum burning scrap wood, ringed with vent holes, the flames licking over the rim.
+      part('paint:#5a3420', new THREE.CylinderGeometry(0.29, 0.29, 0.88, 18, 1, true), 0, 0.44, 0);
+      for (const y of [0.18, 0.5, 0.86]) part('metal', new THREE.TorusGeometry(0.295, 0.018, 6, 18).rotateX(Math.PI / 2), 0, y, 0);
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * Math.PI * 2;
+        part('ember', box(0.07, 0.07, 0.02), Math.sin(a) * 0.29, 0.3, Math.cos(a) * 0.29, a);
+      }
+      part('ember', new THREE.CylinderGeometry(0.26, 0.26, 0.04, 16), 0, 0.84, 0);
+      for (const [x, z, h, r] of [[0, 0, 0.55, 0.16], [0.09, -0.06, 0.38, 0.1], [-0.1, 0.05, 0.42, 0.11], [0.02, 0.11, 0.3, 0.08]] as const)
+        part('flame', new THREE.ConeGeometry(r, h, 7), x, 0.86 + h / 2, z, x * 9);
+      break;
+    }
+    case 'lantern': {
+      // Paraffin storm lantern: tin base, glass chimney and a wire bail.
+      part('metal', new THREE.CylinderGeometry(0.09, 0.1, 0.08, 12), 0, 0.04, 0);
+      part('flame', new THREE.CylinderGeometry(0.06, 0.07, 0.16, 12), 0, 0.16, 0);
+      part('metal', new THREE.CylinderGeometry(0.04, 0.08, 0.06, 12), 0, 0.27, 0);
+      part('metal', new THREE.TorusGeometry(0.08, 0.006, 4, 12, Math.PI), 0, 0.3, 0);
+      break;
+    }
+    case 'worklamp': {
+      // A builder's halogen lamp on a tripod, aimed down at the floor.
+      for (let i = 0; i < 3; i++) {
+        const a = (i / 3) * Math.PI * 2;
+        part('metal', box(0.03, 0.95, 0.03), Math.sin(a) * 0.2, 0.44, Math.cos(a) * 0.2, 0, Math.cos(a) * 0.4, -Math.sin(a) * 0.4);
+      }
+      part('metal', box(0.04, 1.0, 0.04), 0, 1.3, 0);
+      part('paint:#c9a227', box(0.32, 0.24, 0.14), 0, 1.86, 0.04, 0, 0.5);
+      part('lampface', box(0.26, 0.18, 0.01), 0, 1.83, 0.115, 0, 0.5);
+      break;
+    }
     case 'shelf': {
       part('metal', box(2.4, 0.05, 0.5), 0, 0.3, 0);
       part('metal', box(2.4, 0.05, 0.5), 0, 1.0, 0);
@@ -317,8 +349,14 @@ export function propMaterial(key: string, extra: { vanLogo?: THREE.Texture }): T
     case 'cork':
       return new THREE.MeshStandardMaterial({ color: '#8a6a43', roughness: 0.95 });
     case 'metrosign':
-      // Lit station sign: pale panel that still reads after dark.
-      return new THREE.MeshStandardMaterial({ color: '#d9dde2', emissive: '#c8d6ea', emissiveIntensity: 0.35, roughness: 0.4 });
+      // Lit station sign, still on the emergency circuit: pale panel that reads after dark.
+      return new THREE.MeshStandardMaterial({ color: '#d9dde2', emissive: '#c8d6ea', emissiveIntensity: 1.4, roughness: 0.4 });
+    case 'flame':
+      return new THREE.MeshStandardMaterial({ color: '#ffb25a', emissive: '#ff7a1a', emissiveIntensity: 7, roughness: 1, transparent: true, opacity: 0.85 });
+    case 'ember':
+      return new THREE.MeshStandardMaterial({ color: '#3a1a0a', emissive: '#ff5a10', emissiveIntensity: 3, roughness: 1 });
+    case 'lampface':
+      return new THREE.MeshStandardMaterial({ color: '#fff6e0', emissive: '#fff2d8', emissiveIntensity: 8, roughness: 0.3 });
     case 'van-logo':
       return new THREE.MeshStandardMaterial({ map: extra.vanLogo ?? null, roughness: 0.5 });
     default:

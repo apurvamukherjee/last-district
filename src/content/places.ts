@@ -28,7 +28,9 @@ export const PLACES: Record<string, Place> = {
       { id: 'garage-car', kind: 'sedan', pos: p(-2, 0, 15), rotY: Math.PI / 2 + 0.1, color: '#4a3b2a', cover: true },
       { id: 'garage-bench', kind: 'counter', pos: p(-11, 0, 21.6), cover: true },
       { id: 'garage-shelf', kind: 'shelf', pos: p(3.4, 0, 18), rotY: Math.PI / 2 },
+      { id: 'garage-lamp', kind: 'worklamp', pos: p(-13, 0, 14), rotY: Math.PI / 2 },
     ],
+    lights: [{ id: 'garage-lamp', pos: p(-12.6, 2.2, 14), color: '#fff0d6', intensity: 28, range: 16, area: { x0: -14, x1: 4, z0: 8, z1: 24 } }],
     interactables: [{ id: 'fuelcan', pos: p(-11, 1.1, 20.8), radius: 2, prompt: 'take the jerry can', hold: 1 }],
     spawns: [
       { id: 'garage-1', group: 'garage', pos: p(-9, 0, 17), role: 'anchor', outfit: 'crewB', weapon: 'pipe_npc' },
@@ -71,7 +73,14 @@ export const PLACES: Record<string, Place> = {
       { id: 'plaza-e', x0: 9, x1: 9.4, z0: 8, z1: 24, h: 6, style: 'brick' },
       { id: 'plaza-back', x0: -9.4, x1: 9.4, z0: 24, z1: 24.6, h: 6, style: 'brick' },
     ],
-    props: [{ id: 'metro-gate', kind: 'metrogate', pos: p(0, 0, 22.6) }],
+    props: [
+      { id: 'metro-gate', kind: 'metrogate', pos: p(0, 0, 22.6) },
+      { id: 'metro-barrel', kind: 'firebarrel', pos: p(-4, 0, 12.5) },
+    ],
+    lights: [
+      { id: 'metro-barrel', pos: p(-4, 1.5, 12.5), color: '#ff9a45', intensity: 22, range: 16, flicker: true, area: { x0: -9, x1: 9, z0: 8, z1: 24 } },
+      { id: 'metro-sign', pos: p(0, 3.6, 21.6), color: '#cfe0ff', intensity: 8, range: 9 },
+    ],
     interactables: [{ id: 'metrogate', pos: p(0, 1.2, 21.4), radius: 2.4, prompt: 'cut the padlock', hold: 3 }],
     spawns: [
       { id: 'metro-1', group: 'metro', pos: p(-5, 0, 19), role: 'anchor', outfit: 'crewB', weapon: 'shotgun_npc' },
@@ -141,7 +150,9 @@ export const PLACES: Record<string, Place> = {
       { id: 'yard-car', kind: 'sedan', pos: p(16, 0, -14), rotY: 1.4, color: '#2b2b30', cover: true },
       { id: 'fusebox-kw', kind: 'cabinet', pos: p(-25, 0.15, -7.7) },
       { id: 'yard-dump', kind: 'dumpster', pos: p(21, 0, -25.6), color: '#24432f', cover: true },
+      { id: 'yard-barrel', kind: 'firebarrel', pos: p(16, 0, -19.5) },
     ],
+    lights: [{ id: 'yard-barrel', pos: p(16, 1.5, -19.5), color: '#ff9a45', intensity: 22, range: 16, flicker: true, area: { x0: 8, x1: 24, z0: -28, z1: -8.6 } }],
     npcs: [{ id: 'hal-yard', name: 'Hal Brennan', pos: p(12, 0, -22), yaw: 0, outfit: 'hal', showIf: 'halInYard', hideIf: 'halHome' }],
     interactables: [
       { id: 'hal-yard', pos: p(12, 1.2, -21.3), radius: 2.4, prompt: 'Talk to Hal', showIf: 'halInYard', hideIf: 'halHome' },
@@ -171,7 +182,9 @@ export const PLACES: Record<string, Place> = {
       { id: 'service-crates', kind: 'crates', pos: p(-2, 0, -20), cover: true },
       { id: 'service-dump', kind: 'dumpster', pos: p(10, 0, -24), color: '#2f3b52', cover: true },
       { id: 'service-crates-2', kind: 'crates', pos: p(0, 0, -13), rotY: 0.5, cover: true },
+      { id: 'service-lamp', kind: 'worklamp', pos: p(12.6, 0, -11), rotY: -Math.PI * 0.75 },
     ],
+    lights: [{ id: 'service-lamp', pos: p(11.8, 2.2, -12), color: '#fff0d6', intensity: 28, range: 18, area: { x0: -6, x1: 14, z0: -26, z1: -8.6 } }],
     interactables: [{ id: 'ledger', pos: p(-2, 1.2, -18.8), radius: 2, prompt: "Take Hal's ledger" }],
     spawns: [
       { id: 'ledger-1', group: 'ledger', pos: p(2, 0, -14), role: 'anchor', outfit: 'crewA' },

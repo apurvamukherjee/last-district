@@ -112,6 +112,8 @@ const input: LevelInput = {
     { id: 'suds-cot', kind: 'cot', pos: p(-40, 0, 20.6) },
     { id: 'market-generator', kind: 'generator', pos: p(-47.6, 0, -19.6), rotY: Math.PI / 2, cover: true },
     { id: 'della-desk', kind: 'radiodesk', pos: p(-27, 0, 27.7), rotY: Math.PI },
+    // Ruth keeps a storm lantern burning on her stall through the blackout.
+    { id: 'ruth-lantern', kind: 'lantern', pos: p(-35.2, 1.0, -12.7) },
   ],
   lamps: [
     { id: 'ln-1', pos: p(-60, 0.15, 7.4), facing: 1, state: 'on' },
@@ -219,6 +221,17 @@ const input: LevelInput = {
       range: 16,
       flag: 'lightsRestored',
       area: { x0: -46, x1: -30, z0: 5, z1: 22 },
+    },
+    { id: 'ruth-lantern', pos: p(-35.2, 1.5, -13.2), color: '#ffa64d', intensity: 9, range: 9, flicker: true },
+    // The generator Eli refuels brings the market's work lights back.
+    {
+      id: 'market-lights',
+      pos: p(-36, 4.2, -15),
+      color: '#ffe2b8',
+      intensity: 34,
+      range: 24,
+      flag: 'marketPower',
+      area: { x0: -50, x1: -22, z0: -22, z1: -8 },
     },
   ],
 };

@@ -235,7 +235,8 @@ export class City {
     );
     this.areaLights.forEach((light, i) => {
       const a = areas[i];
-      light.intensity = a ? a.def.intensity * a.level : 0;
+      const waver = a?.def.flicker ? 0.8 + 0.2 * (0.5 + 0.5 * Math.sin(time * 11 + i * 2.1)) * (0.5 + 0.5 * Math.sin(time * 6.7 + i)) : 1;
+      light.intensity = a ? a.def.intensity * a.level * waver : 0;
       if (a) {
         light.position.copy(a.pos);
         light.color.set(a.def.color);

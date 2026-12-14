@@ -31,6 +31,9 @@ export const PROP_BOXES: Record<PropDef['kind'], LocalBox[]> = {
   board: [{ c: [0, 1.0, 0], h: [0.9, 1.0, 0.12] }],
   cabinet: [{ c: [0, 0.65, 0], h: [0.4, 0.65, 0.2] }],
   radiodesk: [{ c: [0, 0.45, 0], h: [0.9, 0.45, 0.4] }],
+  firebarrel: [{ c: [0, 0.45, 0], h: [0.3, 0.45, 0.3] }],
+  lantern: [{ c: [0, 0.15, 0], h: [0.1, 0.15, 0.1] }],
+  worklamp: [{ c: [0, 0.9, 0], h: [0.25, 0.9, 0.25] }],
 };
 
 /** World-space footprint corners of a prop's first box, used to place cover points. */

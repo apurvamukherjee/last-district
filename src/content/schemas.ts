@@ -94,6 +94,9 @@ export const PropSchema = z.object({
     'board',
     'radiodesk',
     'cabinet',
+    'firebarrel',
+    'lantern',
+    'worklamp',
   ]),
   pos: vec3,
   rotY: z.number().default(0),
@@ -181,6 +184,8 @@ export const LightSchema = z.object({
   range: z.number().positive(),
   /** On only once this flag is set; always on when absent. */
   flag: z.string().optional(),
+  /** Fire and paraffin light that wavers. */
+  flicker: z.boolean().default(false),
   /** Area the light makes visible to enemies. */
   area: Rect.optional(),
 });
