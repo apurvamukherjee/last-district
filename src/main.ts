@@ -305,6 +305,24 @@ function updateHud(g: Game): void {
 
 // ---- boot -----------------------------------------------------------------
 
+/** Plain-language reason when the browser can't draw 3D at all, or null if graphics look fine. */
+async function graphicsProblem(): Promise<string | null> {
+  let webgpu = false;
+  try {
+    const gpu = (navigator as Navigator & { gpu?: { requestAdapter(): Promise<unknown> } }).gpu;
+    webgpu = !!(gpu && (await gpu.requestAdapter()));
+  } catch {
+    webgpu = false;
+  }
+  const webgl2 = !!document.createElement('canvas').getContext('webgl2');
+  if (webgpu || webgl2) return null;
+  return [
+    'This browser has no 3D graphics available (neither WebGPU nor WebGL 2).',
+    'Turn on hardware acceleration in the browser settings and reload,',
+    'or use a current version of Chrome, Edge, Safari or Firefox.',
+  ].join('\n');
+}
+
 async function boot(): Promise<void> {
   render(h(App, { actions }), uiRoot);
   try {
@@ -325,7 +343,7 @@ async function boot(): Promise<void> {
     requestAnimationFrame(frame);
   } catch (err) {
     console.error(err);
-    errorText.value = String((err as Error)?.stack ?? err);
+    errorText.value = (await graphicsProblem()) ?? String((err as Error)?.stack ?? err);
     screen.value = 'error';
   }
 }
