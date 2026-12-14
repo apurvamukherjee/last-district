@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { fabricTextures, skinTexture, type FabricKind } from './textures';
+import { fabricTextures, hairTextures, skinTexture, type FabricKind } from './textures';
 
 /**
  * Procedural person built from smooth lathed and sculpted parts: a shaped head with eyes,
@@ -193,11 +193,11 @@ export class CharacterVisual {
     this.hips.add(this.chest);
     const cp = new Parts();
     const torso: [number, number][] = [
-      [0.001, -0.02], [0.175, -0.02], [0.178, 0.1], [0.2, 0.24], [0.22, 0.36], [0.225, 0.44], [0.21, 0.5], [0.16, 0.56], [0.08, 0.6], [0.001, 0.6],
+      [0.001, -0.02], [0.165, -0.02], [0.168, 0.1], [0.185, 0.24], [0.2, 0.36], [0.205, 0.44], [0.19, 0.5], [0.14, 0.56], [0.08, 0.6], [0.001, 0.6],
     ];
     cp.add('top', lathe(torso, 0.64, 28));
     // Deltoids: flattened caps that carry the shoulder line out to the sleeves.
-    for (const sx of [-1, 1]) cp.add('top', new THREE.SphereGeometry(1, 16, 12), sx * 0.185, 0.48, -0.005, 0, 0, sx * 0.45, 0.075, 0.06, 0.075);
+    for (const sx of [-1, 1]) cp.add('top', new THREE.SphereGeometry(1, 18, 12), sx * 0.16, 0.48, -0.005, 0, 0, sx * -0.4, 0.105, 0.05, 0.075);
     // Collar: a flared band standing round the neck, open at the front.
     const collar = new THREE.CylinderGeometry(0.085, 0.11, 0.08, 20, 1, true, Math.PI * 0.12, Math.PI * 1.76);
     cp.add('top', collar, 0, 0.6, 0, 0, Math.PI, 0, 1, 1, 0.9);
@@ -209,7 +209,7 @@ export class CharacterVisual {
       cp.add('top', new THREE.BoxGeometry(0.12, 0.035, 0.03), sx * 0.09, 0.4, 0.127, -0.3, sx * 0.25, 0);
       cp.add('metal', new THREE.SphereGeometry(0.008, 6, 4), sx * 0.09, 0.39, 0.143);
       // Lower slash pockets.
-      cp.add('top', new THREE.BoxGeometry(0.1, 0.02, 0.02), sx * 0.11, 0.12, 0.115, 0, sx * 0.4, sx * 0.5);
+      cp.add('belt', new THREE.BoxGeometry(0.09, 0.012, 0.01), sx * 0.1, 0.12, 0.112, 0, sx * 0.4, sx * 0.3);
     }
     // Neck.
     cp.add('skin', lathe([[0.05, 0.5], [0.048, 0.62], [0.052, 0.72]], 1.05, 14));
@@ -285,10 +285,10 @@ export class CharacterVisual {
 
       // ---- arms: sleeves with elbow, cuff, and a hand with palm, fingers and thumb ----
       const shoulder = new THREE.Group();
-      shoulder.position.set(0.2 * side, 0.48, 0);
+      shoulder.position.set(0.205 * side, 0.46, 0);
       this.chest.add(shoulder);
       const sp = new Parts();
-      sp.add('top', lathe([[0.001, 0.05], [0.064, 0.04], [0.062, -0.1], [0.055, -0.28], [0.001, -0.31]], 0.92, 16));
+      sp.add('top', lathe([[0.001, 0.03], [0.045, 0.025], [0.06, -0.02], [0.06, -0.1], [0.054, -0.28], [0.001, -0.31]], 0.92, 16));
       sp.build(shoulder, m);
       const elbow = new THREE.Group();
       elbow.position.y = -0.29;
@@ -466,7 +466,7 @@ export class CharacterMaterials {
         color,
         map,
         normalMap: normal,
-        normalScale: new THREE.Vector2(0.8, 0.8),
+        normalScale: new THREE.Vector2(1.2, 1.2),
         roughness: kind === 'leather' ? 0.42 : 0.82,
         sheen: kind === 'leather' ? 0 : 0.3,
         sheenRoughness: 0.7,
@@ -517,8 +517,8 @@ export class CharacterMaterials {
       shoes: this.cloth(o.shoes, 'leather', 0.6),
       hat: this.cloth(o.hat ?? o.hair, o.hatStyle === 'beanie' ? 'knit' : 'canvas', 0.3),
       hair: this.get(`hair:${o.hair}`, () => {
-        const { normal } = fabricTextures('wool');
-        return new THREE.MeshPhysicalMaterial({ color: o.hair, roughness: 0.55, normalMap: normal, normalScale: new THREE.Vector2(1.5, 1.5), sheen: 0.8, sheenColor: new THREE.Color(o.hair).lerp(new THREE.Color('#ffffff'), 0.25), clearcoat: 0.4, clearcoatRoughness: 0.3 });
+        const { map, normal } = hairTextures();
+        return new THREE.MeshPhysicalMaterial({ color: o.hair, map, roughness: 0.7, normalMap: normal, normalScale: new THREE.Vector2(1.2, 1.2), sheen: 0.5, sheenRoughness: 0.4, sheenColor: new THREE.Color(o.hair).lerp(new THREE.Color('#ffffff'), 0.2), clearcoat: 0.12, clearcoatRoughness: 0.5 });
       }),
       eyeWhite: this.get('eyeWhite', () => new THREE.MeshPhysicalMaterial({ color: '#d8d2c8', roughness: 0.15, clearcoat: 1, clearcoatRoughness: 0.05 })),
       iris: this.get('iris', () => new THREE.MeshPhysicalMaterial({ color: '#1e140e', roughness: 0.1, clearcoat: 1, clearcoatRoughness: 0.02 })),

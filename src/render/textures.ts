@@ -971,8 +971,8 @@ export function skinTexture(skin: string, stubble: boolean): THREE.Texture {
   blob(0.18, 0.53, 0.05, 0.08, 'rgba(170,60,50,0.16)');
   blob(0.32, 0.53, 0.05, 0.08, 'rgba(170,60,50,0.16)');
   blob(0.25, 0.52, 0.03, 0.06, 'rgba(160,60,50,0.14)');
-  blob(0.21, 0.46, 0.035, 0.05, 'rgba(30,15,15,0.3)');
-  blob(0.29, 0.46, 0.035, 0.05, 'rgba(30,15,15,0.3)');
+  blob(0.21, 0.46, 0.03, 0.04, 'rgba(30,15,15,0.14)');
+  blob(0.29, 0.46, 0.03, 0.04, 'rgba(30,15,15,0.14)');
   blob(0.25, 0.63, 0.035, 0.025, 'rgba(120,40,40,0.35)');
   blob(0.25, 0.92, 0.3, 0.1, 'rgba(0,0,0,0.25)');
   // Ears.
@@ -1002,4 +1002,40 @@ export function skinTexture(skin: string, stubble: boolean): THREE.Texture {
   t.wrapS = THREE.RepeatWrapping;
   cache.set(key, t);
   return t;
+}
+
+/** Hair: fine strands running from the crown (sphere UV v), lighter and darker locks. */
+export function hairTextures(): { map: THREE.Texture; normal: THREE.Texture } {
+  const key = 'hair';
+  if (cache.has(key)) return { map: cache.get(key)!, normal: cache.get(key + ':n')! };
+  const W = 512;
+  const H = 256;
+  const [c, ctx] = canvas(W, H);
+  const [hc, hctx] = canvas(W, H);
+  const rand = mulberry32(404);
+  ctx.fillStyle = '#c8c8c8';
+  ctx.fillRect(0, 0, W, H);
+  hctx.fillStyle = '#808080';
+  hctx.fillRect(0, 0, W, H);
+  for (let i = 0; i < 3500; i++) {
+    const x = rand() * W;
+    const y = rand() * H * 0.9;
+    const len = 20 + rand() * 60;
+    const bend = (rand() - 0.5) * 14;
+    const shade = rand();
+    ctx.strokeStyle = shade < 0.5 ? `rgba(0,0,0,${0.15 + rand() * 0.25})` : `rgba(255,255,255,${0.08 + rand() * 0.15})`;
+    hctx.strokeStyle = shade < 0.5 ? 'rgba(0,0,0,0.5)' : 'rgba(255,255,255,0.5)';
+    for (const cx of [ctx, hctx]) {
+      cx.lineWidth = 1;
+      cx.beginPath();
+      cx.moveTo(x, y);
+      cx.quadraticCurveTo(x + bend, y + len / 2, x + bend * 0.5, y + len);
+      cx.stroke();
+    }
+  }
+  const map = toTexture(c, true, true);
+  const normal = normalMapFrom(hc, 2);
+  cache.set(key, map);
+  cache.set(key + ':n', normal);
+  return { map, normal };
 }
