@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu';
-import { pass, screenUV, smoothstep, float, uniform, mix, vec4 } from 'three/tsl';
+import { pass, screenUV, smoothstep, float, uniform, mix, vec3, vec4, luminance, hash, time, screenCoordinate } from 'three/tsl';
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import { angleDelta, dirFromYawPitch, lerpV, type Vec3 } from '../core/math';
 import type { GameEvent } from '../core/events';
@@ -8,6 +8,8 @@ import { PLAYER_ID, shoulderPivot, type Game } from '../sim/game';
 import { CharacterMaterials, CharacterVisual, OUTFITS, type CharacterPose } from './character';
 import { Effects } from './effects';
 import { Rain } from './rain';
+import { WetReflections } from './reflections';
+import { skyTexture } from './textures';
 import { buildWorld, updateLamps, type WorldVisual } from './world';
 
 export type Quality = 'low' | 'medium' | 'high';
@@ -34,9 +36,10 @@ export class View {
   private chars = new Map<string, CharacterVisual>();
   private effects = new Effects();
   private rain = new Rain();
-  private moon = new THREE.DirectionalLight('#7f97c4', 0.55);
+  private moon = new THREE.DirectionalLight('#8aa3d6', 1.1);
+  private reflections!: WetReflections;
   /** Soft fill that follows the player so the character never disappears into the dark. */
-  private fill = new THREE.PointLight('#8fa6c9', 0.9, 7, 2);
+  private fill = new THREE.PointLight('#a9bcdc', 5, 9, 2);
   private pickups = new Map<string, THREE.Object3D>();
   private markers = new THREE.Group();
   private armLen = ARM;
@@ -52,16 +55,22 @@ export class View {
   constructor(readonly canvas: HTMLCanvasElement) {
     this.renderer = new THREE.WebGPURenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.05;
+    this.renderer.toneMappingExposure = 1.7;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
   }
 
   async init(): Promise<void> {
     await this.renderer.init();
-    this.scene.background = new THREE.Color('#0a0d14');
-    this.scene.fog = new THREE.FogExp2('#0b0f17', 0.026);
-    this.scene.add(new THREE.HemisphereLight('#3a4c70', '#120f0c', 0.55));
+    // An overcast city sky lit orange from below: it is the backdrop and what wet and glossy
+    // surfaces reflect.
+    const sky = skyTexture();
+    this.scene.background = sky;
+    this.scene.backgroundIntensity = 0.9;
+    this.scene.environment = sky;
+    this.scene.environmentIntensity = 0.7;
+    this.scene.fog = new THREE.FogExp2('#131926', 0.012);
+    this.scene.add(new THREE.HemisphereLight('#5d74a6', '#2a1f16', 1.15));
     this.moon.position.set(-30, 50, 20);
     this.moon.castShadow = true;
     this.moon.shadow.mapSize.set(2048, 2048);
@@ -80,11 +89,21 @@ export class View {
     this.pipeline = new THREE.RenderPipeline(this.renderer);
     const scenePass = pass(this.scene, this.camera);
     const color = scenePass.getTextureNode('output');
-    const glow = bloom(color, 0.55, 0.45, 0.82);
+    const glow = bloom(color, 0.7, 0.5, 0.75);
     const d = screenUV.sub(0.5).length();
-    const vignette = smoothstep(float(0.85), float(0.25), d);
+    const vignette = smoothstep(float(0.9), float(0.3), d);
     const lit = color.add(glow.mul(this.bloomOn));
-    const graded = lit.mul(mix(float(0.55), float(1), vignette));
+    // Grade: cool, slightly lifted shadows and warm highlights, a touch less saturation, then
+    // fine film grain so flat areas don't band.
+    const l = luminance(lit.rgb);
+    const tinted = lit.rgb.mul(mix(vec3(0.94, 0.98, 1.06), vec3(1.05, 1.0, 0.92), smoothstep(float(0.1), float(0.8), l)));
+    const desat = mix(vec3(l), tinted, float(0.95));
+    // Per-pixel grain: seed from the pixel's own coordinates and the frame time.
+    // Kept small so float precision never drops the x term; the frame shifts the pattern instead.
+    const pixel = hash(screenCoordinate.x.add(screenCoordinate.y.mul(4099)));
+    const frameShift = hash(time.mul(60).floor().mod(997));
+    const grain = pixel.add(frameShift).fract().sub(0.5).mul(0.012);
+    const graded = vec4(desat.mul(mix(float(0.62), float(1), vignette)).add(grain), 1);
     const edge = smoothstep(float(0.25), float(0.75), d).mul(this.hurt);
     this.pipeline.outputNode = mix(graded, vec4(0.45, 0.02, 0.02, 1), edge.mul(0.6));
     this.resize();
@@ -97,6 +116,7 @@ export class View {
     this.renderer.shadowMap.enabled = q !== 'low';
     this.moon.castShadow = q !== 'low';
     this.bloomOn.value = q === 'low' ? 0 : 1;
+    this.rain.setDensity(q === 'high' ? 1 : q === 'medium' ? 0.7 : 0.45);
     this.resize();
   }
 
@@ -113,6 +133,9 @@ export class View {
     if (!this.world) {
       this.world = buildWorld(game.level);
       this.scene.add(this.world.root);
+      this.reflections = new WetReflections(this.world.glows);
+      this.scene.add(this.reflections.mesh);
+      this.rain.setWorld(this.world.shelters, this.world.puddles, this.world.glows);
       this.buildStatic(game);
     }
     if (this.game !== game) {
@@ -285,9 +308,10 @@ export class View {
     this.updateCamera(alpha, dt);
     updateLamps(this.world, this.time, this.restored, dt);
     // Neon buzzes slightly.
-    for (const [i, l] of this.world.signLights.entries()) l.intensity = 6 * (0.9 + 0.1 * Math.sin(this.time * (7 + i) + i));
+    for (const [i, l] of this.world.signLights.entries()) l.intensity = 40 * (0.9 + 0.1 * Math.sin(this.time * (7 + i) + i));
     this.effects.update(dt);
-    this.rain.update(dt, this.camera.position);
+    this.rain.update(dt, this.camera);
+    this.reflections.update(this.camera);
 
     const targetHurt = p.alive ? Math.max(0, (45 - p.health) / 45) * 0.8 + Math.max(0, 0.6 - (this.time - this.playerHitAt)) : 1;
     this.hurtLevel += (targetHurt - this.hurtLevel) * Math.min(1, dt * 6);

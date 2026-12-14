@@ -17,20 +17,47 @@ export function addProp(batch: MeshBatcher, p: PropDef): void {
     batch.add(key, geo, base.clone().multiply(local));
   };
   const box = (w: number, h: number, d: number) => new THREE.BoxGeometry(w, h, d);
-  const wheel = () => new THREE.CylinderGeometry(0.33, 0.33, 0.24, 14).rotateX(Math.PI / 2);
+  const wheel = () => new THREE.TorusGeometry(0.25, 0.085, 10, 24).scale(1, 1, 1.35);
+  const rim = () => {
+    // Dished steel wheel with a hub cap and five lug holes.
+    const g = new THREE.CylinderGeometry(0.2, 0.18, 0.06, 20).rotateX(Math.PI / 2);
+    return g;
+  };
   const paint = `paint:${p.color ?? '#5b6470'}`;
 
   switch (p.kind) {
     case 'sedan': {
-      part(paint, box(4.6, 0.62, 1.8), 0, 0.62, 0);
-      part(paint, box(2.2, 0.08, 1.56), -0.25, 1.46, 0);
-      part('glass', box(2.3, 0.52, 1.6), -0.25, 1.17, 0);
-      part('chrome', box(4.66, 0.14, 1.84), 0, 0.36, 0);
-      for (const [x, z] of [[1.45, 0.82], [1.45, -0.82], [-1.45, 0.82], [-1.45, -0.82]] as const) part('tyre', wheel(), x, 0.33, z);
-      part('headlight', box(0.05, 0.14, 0.32), 2.31, 0.72, 0.6);
-      part('headlight', box(0.05, 0.14, 0.32), 2.31, 0.72, -0.6);
-      part('taillight', box(0.05, 0.12, 0.34), -2.31, 0.76, 0.62);
-      part('taillight', box(0.05, 0.12, 0.34), -2.31, 0.76, -0.62);
+      // A boxy early-90s saloon: bevelled body with wheel arches, glasshouse, pillars and roof.
+      part(paint, sedanBody(), 0, 0, 0);
+      part('glass', sedanGlass(), 0, 0, 0);
+      part(paint, sedanRoof(), 0, 0, 0);
+      for (const z of [0.76, -0.76]) {
+        part(paint, box(0.09, 0.48, 0.05), -0.42, 1.18, z, 0, 0, 0.05);
+        // Door seams, handles and mirrors.
+        part('trim', box(0.012, 0.5, 0.012), 0.55, 0.66, z * 1.19);
+        part('trim', box(0.012, 0.5, 0.012), -0.45, 0.66, z * 1.19);
+        part('chrome', box(0.12, 0.025, 0.02), 0.35, 0.8, z * 1.195);
+        part('chrome', box(0.12, 0.025, 0.02), -0.65, 0.8, z * 1.195);
+        part(paint, box(0.14, 0.09, 0.07), 0.92, 1.0, z * 1.22);
+        part('glass', box(0.01, 0.07, 0.06), 0.85, 1.0, z * 1.22);
+        // Rubbing strip along the doors.
+        part('trim', box(3.6, 0.06, 0.02), 0, 0.6, z * 1.195);
+      }
+      // Bumpers, grille, lights, plates.
+      part('trim', box(0.16, 0.2, 1.86), 2.3, 0.42, 0);
+      part('trim', box(0.16, 0.2, 1.86), -2.3, 0.44, 0);
+      part('grille', box(0.04, 0.18, 0.9), 2.37, 0.66, 0);
+      for (const z of [0.62, -0.62]) {
+        part('headlight', box(0.05, 0.15, 0.34), 2.36, 0.68, z);
+        part('chrome', box(0.04, 0.17, 0.36), 2.355, 0.68, z);
+        part('taillight', box(0.05, 0.14, 0.4), -2.36, 0.74, z);
+      }
+      part('plate', box(0.02, 0.12, 0.34), 2.39, 0.42, 0);
+      part('plate', box(0.02, 0.12, 0.34), -2.39, 0.6, 0);
+      for (const [x, z] of [[1.45, 0.8], [1.45, -0.8], [-1.45, 0.8], [-1.45, -0.8]] as const) {
+        part('tyre', wheel(), x, 0.33, z);
+        part('rim', rim(), x, 0.33, z * 1.1);
+      }
       break;
     }
     case 'van': {
@@ -120,13 +147,76 @@ export function addProp(batch: MeshBatcher, p: PropDef): void {
   }
 }
 
+const sedanParts = new Map<string, THREE.BufferGeometry>();
+
+function extrude(key: string, shape: THREE.Shape, depth: number, bevel: number): THREE.BufferGeometry {
+  let g = sedanParts.get(key);
+  if (!g) {
+    g = new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: true, bevelThickness: bevel, bevelSize: bevel, bevelSegments: 3, curveSegments: 10 });
+    g.translate(0, 0, -depth / 2);
+    sedanParts.set(key, g);
+  }
+  return g;
+}
+
+/** Side profile of the lower body, extruded across the car's width, with wheel arches cut in. */
+function sedanBody(): THREE.BufferGeometry {
+  const s = new THREE.Shape();
+  s.moveTo(-2.26, 0.3);
+  s.lineTo(-1.92, 0.3);
+  s.absarc(-1.45, 0.33, 0.43, Math.PI, 0, true);
+  s.lineTo(1.0, 0.3);
+  s.absarc(1.45, 0.33, 0.43, Math.PI, 0, true);
+  s.lineTo(2.26, 0.3);
+  s.lineTo(2.3, 0.56);
+  s.lineTo(2.27, 0.82);
+  s.lineTo(1.1, 0.9);
+  s.lineTo(0.95, 0.93);
+  s.lineTo(-1.6, 0.95);
+  s.lineTo(-1.72, 0.94);
+  s.lineTo(-2.26, 0.9);
+  s.lineTo(-2.3, 0.6);
+  s.closePath();
+  return extrude('body', s, 1.7, 0.05);
+}
+
+/** Windscreen, side windows and back glass as one dark slab sitting on the body. */
+function sedanGlass(): THREE.BufferGeometry {
+  const s = new THREE.Shape();
+  s.moveTo(0.98, 0.92);
+  s.lineTo(0.22, 1.4);
+  s.lineTo(-1.12, 1.41);
+  s.lineTo(-1.68, 0.94);
+  s.closePath();
+  return extrude('glass', s, 1.46, 0.03);
+}
+
+function sedanRoof(): THREE.BufferGeometry {
+  const s = new THREE.Shape();
+  s.moveTo(0.26, 1.37);
+  s.lineTo(0.2, 1.44);
+  s.lineTo(-1.1, 1.45);
+  s.lineTo(-1.16, 1.38);
+  s.closePath();
+  return extrude('roof', s, 1.5, 0.03);
+}
+
 export function propMaterial(key: string, extra: { vanLogo?: THREE.Texture }): THREE.Material {
   if (key.startsWith('paint:')) {
-    return new THREE.MeshStandardMaterial({ color: key.slice(6), roughness: 0.38, metalness: 0.5 });
+    // Wet car paint: a clear coat over a slightly metallic base, so it mirrors the sky and lights.
+    return new THREE.MeshPhysicalMaterial({ color: key.slice(6), roughness: 0.45, metalness: 0.35, clearcoat: 1, clearcoatRoughness: 0.08 });
   }
   switch (key) {
     case 'glass':
-      return new THREE.MeshStandardMaterial({ color: '#0d1218', roughness: 0.08, metalness: 0.9 });
+      return new THREE.MeshPhysicalMaterial({ color: '#0b0f14', roughness: 0.04, metalness: 0.6, clearcoat: 1, clearcoatRoughness: 0.02 });
+    case 'trim':
+      return new THREE.MeshStandardMaterial({ color: '#16171a', roughness: 0.6 });
+    case 'grille':
+      return new THREE.MeshStandardMaterial({ color: '#0e0e10', roughness: 0.5, metalness: 0.5 });
+    case 'rim':
+      return new THREE.MeshStandardMaterial({ color: '#8a8d92', roughness: 0.3, metalness: 0.95 });
+    case 'plate':
+      return new THREE.MeshStandardMaterial({ color: '#d8d4c4', roughness: 0.5 });
     case 'chrome':
       return new THREE.MeshStandardMaterial({ color: '#9aa0a6', roughness: 0.25, metalness: 1 });
     case 'tyre':
