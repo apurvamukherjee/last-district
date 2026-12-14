@@ -12,7 +12,7 @@ describe('district', () => {
   });
 
   it('never overlaps two buildings', () => {
-    const rects = buildDistrict().segments.flatMap((s) => s.level.buildings.map((b) => ({ id: b.id, ...rectToWorld(s.at, b) })));
+    const rects = buildDistrict().segments.flatMap((s) => s.level.buildings.map((b) => ({ ...rectToWorld(s.at, b), id: b.id })));
     const clash: string[] = [];
     for (let i = 0; i < rects.length; i++) {
       for (let j = i + 1; j < rects.length; j++) {
