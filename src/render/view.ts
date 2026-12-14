@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu';
-import { pass, screenUV, smoothstep, float, uniform, mix, vec3, vec4, luminance, hash, time } from 'three/tsl';
+import { pass, screenUV, smoothstep, float, uniform, mix, vec3, vec4, luminance, hash, time, screenCoordinate } from 'three/tsl';
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import { angleDelta, dirFromYawPitch, lerpV, type Vec3 } from '../core/math';
 import type { GameEvent } from '../core/events';
@@ -99,7 +99,9 @@ export class View {
     const shadows = vec3(0.012, 0.018, 0.03).mul(smoothstep(float(0.35), float(0), l));
     const tinted = lit.rgb.mul(mix(vec3(0.94, 0.98, 1.06), vec3(1.05, 1.0, 0.92), smoothstep(float(0.1), float(0.8), l))).add(shadows);
     const desat = mix(vec3(l), tinted, float(0.9));
-    const grain = hash(screenUV.mul(1731).add(time.mul(37.1))).sub(0.5).mul(0.035);
+    // Per-pixel grain: seed from the pixel's own coordinates and the frame time.
+    const seed = screenCoordinate.x.add(screenCoordinate.y.mul(8192)).add(time.mul(60).floor().mul(91711));
+    const grain = hash(seed).sub(0.5).mul(0.012);
     const graded = vec4(desat.mul(mix(float(0.62), float(1), vignette)).add(grain), 1);
     const edge = smoothstep(float(0.25), float(0.75), d).mul(this.hurt);
     this.pipeline.outputNode = mix(graded, vec4(0.45, 0.02, 0.02, 1), edge.mul(0.6));
