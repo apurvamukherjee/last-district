@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu';
-import { pass, screenUV, smoothstep, float, uniform, mix, vec3 } from 'three/tsl';
+import { pass, screenUV, smoothstep, float, uniform, mix, vec4 } from 'three/tsl';
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import { angleDelta, dirFromYawPitch, lerpV, type Vec3 } from '../core/math';
 import type { GameEvent } from '../core/events';
@@ -35,6 +35,8 @@ export class View {
   private effects = new Effects();
   private rain = new Rain();
   private moon = new THREE.DirectionalLight('#7f97c4', 0.55);
+  /** Soft fill that follows the player so the character never disappears into the dark. */
+  private fill = new THREE.PointLight('#8fa6c9', 0.9, 7, 2);
   private pickups = new Map<string, THREE.Object3D>();
   private markers = new THREE.Group();
   private armLen = ARM;
@@ -52,7 +54,7 @@ export class View {
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.05;
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
   }
 
   async init(): Promise<void> {
@@ -73,7 +75,7 @@ export class View {
     this.moon.shadow.bias = -0.0008;
     this.moon.shadow.normalBias = 0.03;
     this.scene.add(this.moon, this.moon.target);
-    this.scene.add(this.effects.root, this.rain.mesh, this.markers);
+    this.scene.add(this.effects.root, this.rain.mesh, this.markers, this.fill);
 
     this.pipeline = new THREE.RenderPipeline(this.renderer);
     const scenePass = pass(this.scene, this.camera);
@@ -84,7 +86,7 @@ export class View {
     const lit = color.add(glow.mul(this.bloomOn));
     const graded = lit.mul(mix(float(0.55), float(1), vignette));
     const edge = smoothstep(float(0.25), float(0.75), d).mul(this.hurt);
-    this.pipeline.outputNode = mix(graded, vec3(0.45, 0.02, 0.02), edge.mul(0.6));
+    this.pipeline.outputNode = mix(graded, vec4(0.45, 0.02, 0.02, 1), edge.mul(0.6));
     this.resize();
   }
 
@@ -318,6 +320,7 @@ export class View {
     // Hide the player's body when the camera is pushed into it.
     this.chars.get(PLAYER_ID)!.root.visible = arm > 0.6;
 
+    this.fill.position.set(pos.x, pos.y + 2.6, pos.z);
     this.moon.position.set(pos.x - 22, 45, pos.z + 16);
     this.moon.target.position.set(pos.x, 0, pos.z);
   }

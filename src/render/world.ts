@@ -31,8 +31,9 @@ function coneTexture(): THREE.Texture {
   c.height = 128;
   const ctx = c.getContext('2d')!;
   const g = ctx.createLinearGradient(0, 0, 0, 128);
-  g.addColorStop(0, 'rgba(255,255,255,0.9)');
-  g.addColorStop(1, 'rgba(255,255,255,0)');
+  // alphaMap reads the green channel, so the fade is drawn in grey.
+  g.addColorStop(0, 'rgb(235,235,235)');
+  g.addColorStop(1, 'rgb(0,0,0)');
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, 4, 128);
   const t = new THREE.CanvasTexture(c);
