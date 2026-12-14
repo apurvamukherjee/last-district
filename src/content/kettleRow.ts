@@ -185,6 +185,17 @@ const input: LevelInput = {
   ],
   canopies: [{ x0: -50, x1: -22, z0: -22, z1: -8, y: 4.6 }],
   piles: [p(-57, 0.15, 7.6), p(-19.5, 0.15, -7.7), p(1, 0.15, 7.7), p(37, 0.15, -7.6), p(6, 0, 16), p(-22, 0, 27.6), p(26, 0, 22.4)],
+  loot: [
+    { id: 'suds-cupboard', pos: p(-44.6, 1, 20.6), table: 'kitchen', label: 'the back-room cupboard', radius: 1.8 },
+    { id: 'lane-firstaid', pos: p(31.5, 1.3, 29.3), table: 'medicine', label: 'the first-aid box', radius: 1.8 },
+    { id: 'pawn-drawer', pos: p(31.5, 1, -19.5), table: 'office', label: "Hal's back drawer", radius: 1.6 },
+  ],
+  stores: [
+    { id: 'store-market', shop: 'shop-market', pos: p(-28, 1.2, -14.4), radius: 2.4 },
+    { id: 'store-diner', shop: 'shop-diner', pos: p(-3, 1.2, 7.4), radius: 2.2 },
+    { id: 'store-hardware', shop: 'shop-hardware', pos: p(-2, 1.2, -7.4), radius: 2.2 },
+    { id: 'store-pawn', shop: 'shop-pawn', pos: p(28.5, 1.15, -16.3), radius: 1.8 },
+  ],
   lights: [
     {
       id: 'laundromat-light',

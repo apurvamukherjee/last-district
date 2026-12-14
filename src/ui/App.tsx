@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'preact/hooks';
 import {
+  bag,
   debug,
   debugOn,
   errorText,
@@ -24,6 +25,10 @@ export interface UiActions {
   save(): Promise<string>;
   quit(): void;
   applySettings(s: Settings): void;
+  useItem(id: string): void;
+  buyItem(id: string): void;
+  sellItem(id: string): void;
+  closeBag(): void;
 }
 
 const WEAPON_NAMES: Record<string, string> = { pistol9: '9MM PISTOL', bat: 'BAT' };
@@ -32,7 +37,7 @@ export function App({ actions }: { actions: UiActions }) {
   const s = screen.value;
   return (
     <div class="ui">
-      {(s === 'playing' || s === 'paused') && <Hud />}
+      {(s === 'playing' || s === 'paused' || s === 'bag') && <Hud />}
       {s === 'playing' && !locked.value && (
         <div class="click-to-play" onClick={() => actions.resume()}>
           Click to take control
@@ -43,6 +48,7 @@ export function App({ actions }: { actions: UiActions }) {
       {s === 'loading' && <Loading />}
       {s === 'menu' && <MainMenu actions={actions} />}
       {s === 'paused' && <PauseMenu actions={actions} />}
+      {s === 'bag' && <BagScreen actions={actions} />}
       {s === 'dead' && <DeathScreen actions={actions} />}
       {s === 'complete' && <Results actions={actions} />}
       {s === 'error' && <ErrorScreen />}
@@ -166,6 +172,8 @@ function Controls() {
     ['Use (hold for switches)', 'E', 'X'],
     ['Pistol / bat', '1 / 2, or Q to swap', 'Y'],
     ['Use a medkit', 'H', 'Left bumper'],
+    ['Eat, drink or bandage', 'G', 'D-pad down'],
+    ['Bag', 'Tab', 'View'],
     ['Pause', 'Esc', 'Start'],
     ['Performance overlay', 'F3', ''],
   ];
@@ -253,7 +261,12 @@ function Hud() {
       <div class={`vitals ${h.lowHealth ? 'low' : ''}`}>
         <Bar label="HEALTH" value={h.health} cls="hp" />
         <Bar label="STAMINA" value={h.stamina} cls="st" />
-        <div class="meds">MEDKITS {h.medkits}{h.healing ? ' · HEALING' : ''}</div>
+        <Bar label="FOOD" value={h.hunger} cls={`need ${h.hunger < 20 ? 'warn' : ''}`} />
+        <Bar label="WATER" value={h.thirst} cls={`need ${h.thirst < 20 ? 'warn' : ''}`} />
+        <div class="meds">
+          MEDKITS {h.medkits}{h.healing ? ' · HEALING' : ''} · ${h.cash}
+        </div>
+        {h.bleeding && <div class="bleed blink">BLEEDING</div>}
       </div>
       {h.weapon && (
         <div class="weapon">
@@ -289,6 +302,72 @@ function Hud() {
           )}
         </div>
       )}
+    </div>
+  );
+}
+
+function BagScreen({ actions }: { actions: UiActions }) {
+  const b = bag.value;
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.code === 'Escape' || e.code === 'Tab') {
+        e.preventDefault();
+        actions.closeBag();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+  if (!b) return null;
+  return (
+    <div class="screen dim">
+      <div class={`panel-box bag ${b.shop ? 'wide' : ''}`}>
+        <div class="bag-head">
+          <div class="heading">{b.shop ? b.shop.name : 'Bag'}</div>
+          <div class="bag-sum">
+            ${b.cash} · {b.weight.toFixed(1)} / {b.limit} kg
+          </div>
+        </div>
+        <div class="bag-needs">
+          <Bar label="FOOD" value={b.hunger} cls="need" />
+          <Bar label="WATER" value={b.thirst} cls="need" />
+          {b.bleeding && <div class="bleed">BLEEDING</div>}
+        </div>
+        <div class="bag-cols">
+          <div class="bag-col">
+            {b.shop && <div class="kicker">YOURS · THEY PAY</div>}
+            {b.rows.length === 0 && <div class="muted">Nothing but lint.</div>}
+            {b.rows.map((r) => (
+              <div class="bag-row" key={r.id}>
+                <div class="bag-name">
+                  {r.name} {r.n > 1 && <span class="muted">×{r.n}</span>}
+                  <div class="bag-detail">{r.detail}</div>
+                </div>
+                {r.usable && <button class="mini" onClick={() => actions.useItem(r.id)}>Use</button>}
+                {b.shop && <button class="mini" onClick={() => actions.sellItem(r.id)}>Sell ${r.price}</button>}
+              </div>
+            ))}
+          </div>
+          {b.shop && (
+            <div class="bag-col">
+              <div class="kicker">FOR SALE</div>
+              {b.shop.stock.map((r) => (
+                <div class="bag-row" key={r.id}>
+                  <div class="bag-name">
+                    {r.name}
+                    <div class="bag-detail">{r.detail}</div>
+                  </div>
+                  <button class="mini" disabled={b.cash < r.price} onClick={() => actions.buyItem(r.id)}>
+                    Buy ${r.price}
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+        <div class="muted bag-msg">{b.message || ' '}</div>
+        <Btn onClick={actions.closeBag}>Back to the street</Btn>
+      </div>
     </div>
   );
 }

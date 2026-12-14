@@ -11,6 +11,11 @@ export type GameEvent =
   | { type: 'reload'; who: string; weapon: string }
   | { type: 'pickup'; item: string; amount: number }
   | { type: 'heal'; amount: number }
+  | { type: 'found'; where: string; items: { id: string; n: number }[]; cash: number; leftBehind: number }
+  | { type: 'used'; item: string }
+  | { type: 'bleeding'; on: boolean }
+  | { type: 'shop'; shop: string }
+  | { type: 'notice'; text: string }
   | { type: 'dialogue'; speaker: string; lines: string[] }
   | { type: 'objective'; text: string; stepIndex: number }
   | { type: 'checkpoint' }

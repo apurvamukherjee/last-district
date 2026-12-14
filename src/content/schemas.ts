@@ -125,6 +125,26 @@ export const SpawnSchema = z.object({
   outfit: z.string(),
 });
 
+/** Something the player can search: its contents come from a loot table and refill after two days. */
+export const LootSpotSchema = z.object({
+  id: z.string(),
+  pos: vec3,
+  table: z.string(),
+  /** What the prompt calls it, e.g. "the dumpster". */
+  label: z.string(),
+  radius: z.number().positive().default(2),
+});
+export type LootSpotDef = z.infer<typeof LootSpotSchema>;
+
+/** A counter or window where a shop from items.ts buys and sells. */
+export const StoreSchema = z.object({
+  id: z.string(),
+  shop: z.string(),
+  pos: vec3,
+  radius: z.number().positive().default(2.2),
+});
+export type StoreDef = z.infer<typeof StoreSchema>;
+
 const Rect = z.object({ x0: z.number(), x1: z.number(), z0: z.number(), z1: z.number() });
 export type RectDef = z.infer<typeof Rect>;
 
@@ -174,6 +194,9 @@ export const LevelSchema = z.object({
   piles: z.array(vec3).default([]),
   /** Interior and work lights. */
   lights: z.array(LightSchema).default([]),
+  /** Hand-placed searchable spots; dumpsters, crates and some cars get one automatically. */
+  loot: z.array(LootSpotSchema).default([]),
+  stores: z.array(StoreSchema).default([]),
 });
 export type LevelDef = z.infer<typeof LevelSchema>;
 export type LevelInput = z.input<typeof LevelSchema>;

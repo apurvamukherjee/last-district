@@ -1,6 +1,6 @@
 import { buildDistrict, type District, type Segment } from '../content/district';
 import { angleOf, IDENTITY, rectToWorld, toWorld, type Placement } from '../content/placement';
-import type { LevelDef, RectDef } from '../content/schemas';
+import type { LevelDef, LootSpotDef, PropDef, RectDef } from '../content/schemas';
 import type { Vec3 } from '../core/math';
 import { levelBoxes, sidewalkRects, SIDEWALK_HEIGHT, type WorldBox } from './levelPhysics';
 
@@ -39,6 +39,8 @@ export function placeLevel(level: LevelDef, at: Placement): LevelDef {
     canopies: level.canopies.map((r) => rectToWorld(at, r)),
     piles: level.piles.map(pt),
     lights: level.lights.map((l) => ({ ...l, pos: pt(l.pos), area: l.area ? rectToWorld(at, l.area) : undefined })),
+    loot: level.loot.map((l) => ({ ...l, pos: pt(l.pos) })),
+    stores: level.stores.map((s) => ({ ...s, pos: pt(s.pos) })),
   };
 }
 
@@ -69,6 +71,8 @@ export function flatten(segments: Segment[], groundRect: RectDef): GameWorld {
     canopies: placed.flatMap((l) => l.canopies),
     piles: placed.flatMap((l) => l.piles),
     lights: placed.flatMap((l) => l.lights),
+    loot: placed.flatMap((l) => [...l.loot, ...propLoot(l.props)]),
+    stores: placed.flatMap((l) => l.stores),
   };
   const boxes: WorldBox[] = [
     {
@@ -83,6 +87,32 @@ export function flatten(segments: Segment[], groundRect: RectDef): GameWorld {
     for (const r of sidewalkRects(s.level)) walks.push(rectToWorld(s.at, r));
   }
   return { level, boxes, ground: new GroundMap(walks), segments };
+}
+
+const PROP_LOOT: Partial<Record<PropDef['kind'], { table: string; label: string; radius: number; share: number }>> = {
+  dumpster: { table: 'trash', label: 'the dumpster', radius: 2.1, share: 1 },
+  crates: { table: 'crate', label: 'the crates', radius: 1.9, share: 1 },
+  sedan: { table: 'car', label: 'the car', radius: 2.4, share: 0.4 },
+  van: { table: 'garage', label: 'the van', radius: 2.6, share: 0.6 },
+};
+
+/** Small stable hash, so which cars can be searched never changes between visits. */
+function hash01(s: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619);
+  return ((h >>> 0) % 1000) / 1000;
+}
+
+/** Search spots for props that would hold something: every dumpster and crate stack, some cars. */
+export function propLoot(props: PropDef[]): LootSpotDef[] {
+  const out: LootSpotDef[] = [];
+  for (const p of props) {
+    const rule = PROP_LOOT[p.kind];
+    // Mission props (the Kestrel van) are searched through the mission, not as loot.
+    if (!rule || p.id.includes('kestrel') || hash01(p.id) >= rule.share) continue;
+    out.push({ id: `loot:${p.id}`, pos: { x: p.pos.x, y: p.pos.y + 1, z: p.pos.z }, table: rule.table, label: rule.label, radius: rule.radius });
+  }
+  return out;
 }
 
 let districtWorld: GameWorld | null = null;

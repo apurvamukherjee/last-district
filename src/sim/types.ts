@@ -19,6 +19,8 @@ export interface Actions {
   slot2Pressed: boolean;
   swapPressed: boolean;
   healPressed: boolean;
+  /** Eat, drink or bandage, whichever is needed most. */
+  usePressed: boolean;
 }
 
 export const NO_ACTIONS: Actions = {
@@ -37,6 +39,7 @@ export const NO_ACTIONS: Actions = {
   slot2Pressed: false,
   swapPressed: false,
   healPressed: false,
+  usePressed: false,
 };
 
 export interface PlayerState {
@@ -68,6 +71,13 @@ export interface PlayerState {
   reserve: Record<string, number>;
   medkits: number;
   healLeft: number;
+  /** Carried items by id, and dollars. */
+  items: Record<string, number>;
+  cash: number;
+  /** 100 is fed and watered, 0 is starving or parched. */
+  hunger: number;
+  thirst: number;
+  bleeding: boolean;
   fireCooldown: number;
   reloadTimer: number;
   /** Extra spread in degrees from recent shots. */
@@ -77,6 +87,8 @@ export interface PlayerState {
   swingTimer: number;
   swingHitDone: boolean;
   interactTarget: string | null;
+  /** What the target is: a mission step, a spot to search, or a shop counter. */
+  interactKind: 'mission' | 'loot' | 'store' | null;
   holdProgress: number;
   stepDistance: number;
   /** Recoil the camera should apply this frame (degrees), consumed by input. */
@@ -144,6 +156,8 @@ export interface Snapshot {
   /** Time of day and weather; missing in saves from the one-block prototype. */
   clock?: ClockSnapshot;
   taken: string[];
+  /** Game minute each loot spot was last searched; missing in older saves. */
+  searched?: Record<string, number>;
   stats: Stats;
   player: {
     pos: Vec3;
@@ -155,6 +169,12 @@ export interface Snapshot {
     mag: Record<string, number>;
     reserve: Record<string, number>;
     medkits: number;
+    /** Survival state; missing in saves from the one-block prototype. */
+    items?: Record<string, number>;
+    cash?: number;
+    hunger?: number;
+    thirst?: number;
+    bleeding?: boolean;
   };
   enemies: { id: string; pos: Vec3; health: number }[];
 }

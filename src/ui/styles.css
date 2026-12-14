@@ -89,6 +89,24 @@ html, body { margin: 0; height: 100%; background: #07080b; overflow: hidden; }
 .subtitles { position: absolute; left: 50%; bottom: 12%; transform: translateX(-50%); width: min(780px, 80vw); display: flex; flex-direction: column; gap: 4px; align-items: center; }
 .subtitles .line { background: rgba(0, 0, 0, 0.6); padding: 5px 12px; font-family: var(--cond); font-size: 19px; text-align: center; }
 .subtitles .speaker { color: var(--amber); font-weight: 700; }
-.toast { position: absolute; right: 30px; top: 26px; font: 600 12px var(--mono); letter-spacing: 0.15em; color: var(--amber); animation: fade 2.6s forwards; }
+.toast { position: absolute; right: 30px; top: 58px; max-width: 46vw; text-align: right; line-height: 1.5; font: 600 12px var(--mono); letter-spacing: 0.15em; color: var(--amber); animation: fade 2.6s forwards; }
 @keyframes fade { 0%, 75% { opacity: 1; } 100% { opacity: 0; } }
 .debug { position: absolute; right: 10px; top: 60px; font: 11px var(--mono); background: rgba(0, 0, 0, 0.6); padding: 6px 8px; color: #8f8; }
+
+.need .fill { background: #8fa7a0; }
+.need.warn .fill { background: var(--red); animation: blink 0.8s steps(2) infinite; }
+.bleed { font-size: 11px; letter-spacing: 0.2em; color: var(--red); font-weight: 700; }
+.bag { min-width: 420px; max-height: 86vh; }
+.bag.wide { min-width: 760px; }
+.bag-head { display: flex; align-items: baseline; justify-content: space-between; gap: 20px; }
+.bag-sum { font: 600 13px var(--mono); color: var(--amber); }
+.bag-needs { display: flex; flex-direction: column; gap: 4px; width: 260px; }
+.bag-cols { display: flex; gap: 28px; overflow: auto; }
+.bag-col { flex: 1; display: flex; flex-direction: column; gap: 2px; min-width: 320px; }
+.bag-row { display: flex; align-items: center; gap: 8px; padding: 7px 0; border-bottom: 1px solid rgba(255, 255, 255, 0.06); }
+.bag-name { flex: 1; font-size: 15px; }
+.bag-detail { font: 11px var(--mono); color: var(--muted); margin-top: 2px; }
+.mini { font: 600 11px var(--mono); text-transform: uppercase; letter-spacing: 0.08em; background: transparent; color: var(--ink); border: 1px solid #4a4740; padding: 5px 9px; cursor: pointer; }
+.mini:hover { border-color: var(--amber); color: var(--amber); }
+.mini:disabled { opacity: 0.35; cursor: default; }
+.bag-msg { min-height: 1.2em; font-size: 13px; }

@@ -4,6 +4,8 @@ import { FixedStepLoop, STEP } from './core/loop';
 import { FIRST_NIGHT } from './content/firstNight';
 import { getDistrictWorld } from './sim/world';
 import { weapon } from './content/weapons';
+import { CARRY_LIMIT, item, SHOPS } from './content/items';
+import { buyPrice, carriedWeight, sellPrice } from './sim/inventory';
 import { initRapier, RapierPhysicsWorld } from './physics/rapierWorld';
 import { Audio } from './audio/audio';
 import { Input } from './input/input';
@@ -13,6 +15,7 @@ import { Game, PLAYER_ID } from './sim/game';
 import type { Snapshot } from './sim/types';
 import { App, type UiActions } from './ui/App';
 import {
+  bag,
   debug,
   debugOn,
   DIFFICULTY,
@@ -28,6 +31,7 @@ import {
   settings,
   subtitles,
   toast,
+  type BagRow,
   type Settings,
 } from './ui/state';
 import './ui/styles.css';
@@ -73,6 +77,26 @@ function onGameEvent(e: GameEvent): void {
       break;
     case 'pickup':
       showToast(e.item === 'medkit' ? 'MEDKIT +1' : `9MM +${e.amount}`);
+      break;
+    case 'found': {
+      const parts = e.items.map((f) => `${item(f.id).name}${f.n > 1 ? ` ×${f.n}` : ''}`);
+      if (e.cash) parts.push(`$${e.cash}`);
+      let text = parts.length ? `Found ${parts.join(', ')}` : `Nothing in ${e.where}`;
+      if (e.leftBehind) text += ' · bag full, left some behind';
+      showToast(text);
+      break;
+    }
+    case 'used':
+      showToast(item(e.item).name);
+      break;
+    case 'bleeding':
+      showToast(e.on ? "You're bleeding. Bandage it (G) or use a medkit (H)" : 'Bleeding stopped');
+      break;
+    case 'notice':
+      showToast(e.text);
+      break;
+    case 'shop':
+      openBag(e.shop);
       break;
     case 'playerDied':
       setTimeout(() => {
@@ -142,6 +166,70 @@ function play(): void {
   loop.reset();
 }
 
+/** Describes an item in a line for the bag and shop lists. */
+function itemDetail(id: string): string {
+  const d = item(id);
+  const parts: string[] = [];
+  if (d.food) parts.push(`food ${d.food > 0 ? '+' : ''}${d.food}`);
+  if (d.drink) parts.push(`drink ${d.drink > 0 ? '+' : ''}${d.drink}`);
+  if (d.stopsBleed) parts.push('stops bleeding');
+  if (d.heal) parts.push(`health +${d.heal}`);
+  if (d.ammo) parts.push(`${d.ammo.rounds} rounds`);
+  if (!parts.length) parts.push(d.kind === 'valuable' ? 'worth selling' : 'parts');
+  parts.push(`${d.weight} kg`);
+  return parts.join(' · ');
+}
+
+let bagShop: string | null = null;
+
+function refreshBag(message = ''): void {
+  if (!game) return;
+  const p = game.player;
+  const rows: BagRow[] = Object.entries(p.items)
+    .filter(([, n]) => n > 0)
+    .map(([id, n]) => {
+      const d = item(id);
+      return { id, name: d.name, n, detail: itemDetail(id), price: sellPrice(id), usable: !!(d.food || d.drink || d.heal || d.stopsBleed) };
+    })
+    .sort((a, b) => a.name.localeCompare(b.name));
+  const shop = bagShop ? SHOPS[bagShop] : null;
+  bag.value = {
+    rows,
+    cash: p.cash,
+    weight: carriedWeight(p),
+    limit: CARRY_LIMIT,
+    hunger: p.hunger,
+    thirst: p.thirst,
+    bleeding: p.bleeding,
+    shop: shop
+      ? {
+          id: shop.id,
+          name: shop.name,
+          stock: shop.stock.map((id) => ({ id, name: item(id).name, n: 0, detail: itemDetail(id), price: buyPrice(id), usable: false })),
+        }
+      : null,
+    message,
+  };
+}
+
+function openBag(shop: string | null): void {
+  if (!game || screen.value !== 'playing') return;
+  bagShop = shop;
+  screen.value = 'bag';
+  input.enabled = false;
+  input.unlock();
+  input.clear();
+  refreshBag();
+}
+
+const TRADE_REASON: Record<string, string> = {
+  cash: "You can't afford that.",
+  weight: "That won't fit in your bag.",
+  closed: 'The counter is closed.',
+  'not stocked': "They don't sell that.",
+  none: "You don't have that.",
+};
+
 function restore(s: Snapshot): void {
   clearLines();
   game!.restore(s);
@@ -187,6 +275,26 @@ const actions: UiActions = {
     screen.value = 'menu';
     void store.latest().then((l) => (hasSave.value = !!l));
   },
+  useItem(id: string) {
+    if (!game) return;
+    refreshBag(game.use(id) ? `Used ${item(id).name}.` : "You don't need that right now.");
+  },
+  buyItem(id: string) {
+    if (!game || !bagShop) return;
+    const r = game.buy(bagShop, id);
+    refreshBag(r.ok ? `Bought ${item(id).name}.` : TRADE_REASON[r.reason]);
+  },
+  sellItem(id: string) {
+    if (!game || !bagShop) return;
+    const r = game.sell(bagShop, id);
+    refreshBag(r.ok ? `Sold ${item(id).name}.` : TRADE_REASON[r.reason]);
+  },
+  closeBag() {
+    if (screen.value !== 'bag') return;
+    bag.value = null;
+    bagShop = null;
+    play();
+  },
   applySettings(s: Settings) {
     settings.value = s;
     saveSettings(s);
@@ -196,7 +304,9 @@ const actions: UiActions = {
   },
 };
 
+input.onBag = () => openBag(null);
 input.onPause = () => {
+  if (screen.value === 'bag') return;
   if (screen.value !== 'playing') {
     if (screen.value === 'paused') actions.resume();
     return;
@@ -302,6 +412,10 @@ function updateHud(g: Game): void {
     combat: g.enemies.some((e) => e.state === 'combat'),
     clock: g.clock.label,
     weather: g.clock.weather.kind === 'clear' ? 'dry' : g.clock.weather.kind,
+    hunger: p.hunger,
+    thirst: p.thirst,
+    bleeding: p.bleeding,
+    cash: p.cash,
   };
 }
 

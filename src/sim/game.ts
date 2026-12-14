@@ -23,6 +23,20 @@ import { MissionRunner, type MissionHost } from './mission';
 import { NavGraph } from './nav';
 import type { GameWorld } from './world';
 import { WorldClock } from './clock';
+import { SHOPS } from '../content/items';
+import {
+  addItem,
+  bestToUse,
+  buy,
+  LOOT_REFILL_MINUTES,
+  opensWound,
+  rollLoot,
+  sell,
+  shopOpen,
+  tickNeeds,
+  useItem,
+  type TradeResult,
+} from './inventory';
 import {
   JUMP_COST,
   MAX_HEALTH,
@@ -46,6 +60,10 @@ const JUMP_SPEED = 6.4;
 const SPEED = { crouch: 1.9, aim: 2.3, jog: 4.3, sprint: 6.8 };
 const ACCEL = 18;
 const PICKUP_RADIUS = 1.4;
+/** Seconds to search a container. */
+const SEARCH_TIME = 1.1;
+/** What the player has on them at the start of the story. */
+const START_PACK = { items: { water: 1, candy: 1 }, cash: 14, hunger: 72, thirst: 64 };
 
 export interface GameOptions {
   seed?: number;
@@ -80,6 +98,8 @@ export class Game implements MissionHost {
   enemies: Enemy[] = [];
   flags = new Set<string>();
   taken = new Set<string>();
+  /** Game minute (clock total) each loot spot was last searched. */
+  searched = new Map<string, number>();
   stats: Stats = { shotsFired: 0, shotsHit: 0, headshots: 0, damageTaken: 0, kills: 0 };
   status: GameStatus = 'playing';
   time = 0;
@@ -144,6 +164,11 @@ export class Game implements MissionHost {
       reserve: {},
       medkits: 0,
       healLeft: 0,
+      items: { ...START_PACK.items },
+      cash: START_PACK.cash,
+      hunger: START_PACK.hunger,
+      thirst: START_PACK.thirst,
+      bleeding: false,
       fireCooldown: 0,
       reloadTimer: 0,
       bloom: 0,
@@ -151,6 +176,7 @@ export class Game implements MissionHost {
       swingTimer: 0,
       swingHitDone: true,
       interactTarget: null,
+      interactKind: null,
       holdProgress: 0,
       stepDistance: 0,
       recoilPitch: 0,
@@ -253,6 +279,8 @@ export class Game implements MissionHost {
 
     this.updateWeapons(dt, a);
     this.updateHealing(dt, a);
+    this.updateNeeds(dt, a);
+    if (!p.alive) return;
     this.updateInteraction(dt, a);
     this.updatePickups();
   }
@@ -373,6 +401,10 @@ export class Game implements MissionHost {
       const taken = applyDamage(p, amount);
       this.stats.damageTaken += taken;
       this.events.emit({ type: 'damage', target: PLAYER_ID, amount: taken, from, headshot: false });
+      if (!p.bleeding && p.health > 0 && opensWound(taken, this.rand())) {
+        p.bleeding = true;
+        this.events.emit({ type: 'bleeding', on: true });
+      }
       if (p.health <= 0) this.killPlayer();
       return true;
     }
@@ -426,10 +458,14 @@ export class Game implements MissionHost {
 
   private updateHealing(dt: number, a: Actions): void {
     const p = this.player;
-    if (a.healPressed && p.medkits > 0 && p.health < MAX_HEALTH && p.healLeft <= 0) {
+    if (a.healPressed && p.medkits > 0 && (p.health < MAX_HEALTH || p.bleeding) && p.healLeft <= 0) {
       p.medkits--;
       p.healLeft = MEDKIT_HEAL;
       this.events.emit({ type: 'heal', amount: MEDKIT_HEAL });
+      if (p.bleeding) {
+        p.bleeding = false;
+        this.events.emit({ type: 'bleeding', on: false });
+      }
     }
     if (p.healLeft > 0) {
       const h = Math.min(p.healLeft, (MEDKIT_HEAL / MEDKIT_TIME) * dt);
@@ -438,27 +474,126 @@ export class Game implements MissionHost {
     }
   }
 
-  private updateInteraction(dt: number, a: Actions): void {
+  private updateNeeds(dt: number, a: Actions): void {
     const p = this.player;
+    const wasStarving = p.hunger <= 0 || p.thirst <= 0;
+    tickNeeds(p, dt);
+    if (!wasStarving && (p.hunger <= 0 || p.thirst <= 0)) {
+      this.events.emit({ type: 'notice', text: p.thirst <= 0 ? 'You need water.' : 'You need to eat.' });
+    }
+    if (a.usePressed) {
+      const id = bestToUse(p, p);
+      if (id) this.use(id);
+      else this.events.emit({ type: 'notice', text: p.bleeding ? 'No bandages.' : 'Nothing you need right now.' });
+    }
+    if (p.health <= 0 && p.alive) this.killPlayer();
+  }
+
+  /** Eats, drinks or applies an item from the bag. Returns false if it was no use. */
+  use(id: string): boolean {
+    const p = this.player;
+    const wasBleeding = p.bleeding;
+    const r = useItem(p, p, id, MAX_HEALTH);
+    if (!r.ok) return false;
+    if (r.heal) p.healLeft = Math.max(p.healLeft, r.heal);
+    this.events.emit({ type: 'used', item: id });
+    if (wasBleeding && !p.bleeding) this.events.emit({ type: 'bleeding', on: false });
+    return true;
+  }
+
+  buy(shop: string, id: string): TradeResult {
+    return buy(this.player, shop, this.flags, id);
+  }
+
+  sell(shop: string, id: string): TradeResult {
+    return sell(this.player, shop, this.flags, id);
+  }
+
+  /** Whether a loot spot has something to find again (two game days after it was searched). */
+  lootReady(id: string): boolean {
+    const at = this.searched.get(id);
+    return at === undefined || this.clock.total - at >= LOOT_REFILL_MINUTES;
+  }
+
+  /**
+   * Picks what E acts on: the mission's target first, then the nearest shop counter or spot
+   * to search that the player is facing.
+   */
+  private findTarget(): { kind: 'mission' | 'loot' | 'store'; id: string; hold: number } | null {
+    const p = this.player;
+    const chest = { x: p.pos.x, y: p.pos.y + 1, z: p.pos.z };
     const targetId = this.mission.currentTarget();
     const it = targetId ? this.level.interactables.find((i) => i.id === targetId) : undefined;
-    const inReach = !!it && dist({ x: p.pos.x, y: p.pos.y + 1, z: p.pos.z }, it.pos) < it.radius;
-    p.interactTarget = inReach ? it!.id : null;
-    if (!inReach || !it) {
-      p.holdProgress = 0;
-      return;
-    }
-    if (it.hold > 0) {
+    if (it && dist(chest, it.pos) < it.radius) return { kind: 'mission', id: it.id, hold: it.hold };
+    const f = { x: Math.sin(p.yaw), z: Math.cos(p.yaw) };
+    let best: { kind: 'loot' | 'store'; id: string; hold: number } | null = null;
+    let bestScore = Infinity;
+    const consider = (kind: 'loot' | 'store', id: string, pos: Vec3, radius: number, hold: number) => {
+      const d = dist(chest, pos);
+      if (d > radius) return;
+      const dx = pos.x - p.pos.x;
+      const dz = pos.z - p.pos.z;
+      const l = Math.hypot(dx, dz) || 1;
+      // Prefer what is in front; something right underfoot always counts.
+      const facing = (dx * f.x + dz * f.z) / l;
+      if (facing < -0.2 && d > 1.2) return;
+      const score = d - facing * 0.6;
+      if (score < bestScore) {
+        bestScore = score;
+        best = { kind, id, hold };
+      }
+    };
+    for (const s of this.level.stores) consider('store', s.id, s.pos, s.radius, 0);
+    for (const l of this.level.loot) if (this.lootReady(l.id)) consider('loot', l.id, l.pos, l.radius, SEARCH_TIME);
+    return best;
+  }
+
+  private updateInteraction(dt: number, a: Actions): void {
+    const p = this.player;
+    const t = this.findTarget();
+    if (!t || t.id !== p.interactTarget) p.holdProgress = 0;
+    p.interactTarget = t?.id ?? null;
+    p.interactKind = t?.kind ?? null;
+    if (!t) return;
+    if (t.hold > 0) {
       if (a.interact) {
-        p.holdProgress += dt / it.hold;
+        p.holdProgress += dt / t.hold;
         if (p.holdProgress >= 1) {
           p.holdProgress = 0;
-          this.mission.notifyInteract(it.id);
+          this.activate(t.kind, t.id);
         }
       } else p.holdProgress = 0;
     } else if (a.interactPressed) {
-      this.mission.notifyInteract(it.id);
+      this.activate(t.kind, t.id);
     }
+  }
+
+  private activate(kind: 'mission' | 'loot' | 'store', id: string): void {
+    if (kind === 'mission') this.mission.notifyInteract(id);
+    else if (kind === 'loot') this.search(id);
+    else {
+      const store = this.level.stores.find((s) => s.id === id)!;
+      if (shopOpen(store.shop, this.flags)) this.events.emit({ type: 'shop', shop: store.shop });
+      else this.events.emit({ type: 'notice', text: 'Closed. Nobody answers.' });
+    }
+  }
+
+  /** Searches a loot spot and takes what fits in the bag. */
+  search(id: string): void {
+    const spot = this.level.loot.find((l) => l.id === id);
+    if (!spot || !this.lootReady(id)) return;
+    const p = this.player;
+    this.searched.set(id, this.clock.total);
+    const found = rollLoot(spot.table, this.rand);
+    const took: { id: string; n: number }[] = [];
+    let leftBehind = 0;
+    for (const f of found.items) {
+      const n = addItem(p, f.id, f.n);
+      if (n > 0) took.push({ id: f.id, n });
+      leftBehind += f.n - n;
+    }
+    p.cash += found.cash;
+    this.events.emit({ type: 'found', where: spot.label, items: took, cash: found.cash, leftBehind });
   }
 
   private updatePickups(): void {
@@ -585,6 +720,7 @@ export class Game implements MissionHost {
       time: this.time,
       clock: this.clock.snapshot(),
       taken: [...this.taken],
+      searched: Object.fromEntries(this.searched),
       stats: { ...this.stats },
       player: {
         pos: copy(p.pos),
@@ -596,6 +732,11 @@ export class Game implements MissionHost {
         mag: { ...p.mag },
         reserve: { ...p.reserve },
         medkits: p.medkits,
+        items: { ...p.items },
+        cash: p.cash,
+        hunger: p.hunger,
+        thirst: p.thirst,
+        bleeding: p.bleeding,
       },
       enemies: pendingOnStart
         ? []
@@ -614,6 +755,7 @@ export class Game implements MissionHost {
     this.enemies = [];
     this.flags = new Set(s.flags);
     this.taken = new Set(s.taken);
+    this.searched = new Map(Object.entries(s.searched ?? {}));
     this.stats = { ...s.stats };
     this.time = s.time;
     if (s.clock) this.clock.restore(s.clock);
@@ -632,6 +774,11 @@ export class Game implements MissionHost {
       mag: { ...s.player.mag },
       reserve: { ...s.player.reserve },
       medkits: s.player.medkits,
+      items: { ...(s.player.items ?? START_PACK.items) },
+      cash: s.player.cash ?? START_PACK.cash,
+      hunger: s.player.hunger ?? START_PACK.hunger,
+      thirst: s.player.thirst ?? START_PACK.thirst,
+      bleeding: s.player.bleeding ?? false,
     });
     this.player = p;
     this.physics.setCharacterHalfHeight(PLAYER_ID, PLAYER_HALF_HEIGHT);
@@ -663,10 +810,19 @@ export class Game implements MissionHost {
 
   /** Current interactable the HUD should prompt for. */
   interactPrompt(): { text: string; hold: boolean; progress: number } | null {
-    const id = this.player.interactTarget;
+    const p = this.player;
+    const id = p.interactTarget;
     if (!id) return null;
+    if (p.interactKind === 'loot') {
+      const l = this.level.loot.find((x) => x.id === id)!;
+      return { text: `search ${l.label}`, hold: true, progress: p.holdProgress };
+    }
+    if (p.interactKind === 'store') {
+      const st = this.level.stores.find((x) => x.id === id)!;
+      return { text: `Trade at ${SHOPS[st.shop]?.name ?? 'the counter'}`, hold: false, progress: 0 };
+    }
     const it = this.level.interactables.find((i) => i.id === id)!;
-    return { text: it.prompt, hold: it.hold > 0, progress: this.player.holdProgress };
+    return { text: it.prompt, hold: it.hold > 0, progress: p.holdProgress };
   }
 
   /** Clamp the camera pitch range shared by input and AI-free code. */

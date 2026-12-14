@@ -22,6 +22,8 @@ export class Input {
   /** Called for Escape / Start so the app can pause. */
   onPause: () => void = () => {};
   onDebug: () => void = () => {};
+  /** Tab or the gamepad's view button: open the bag. */
+  onBag: () => void = () => {};
   enabled = false;
 
   constructor(private readonly target: HTMLElement) {
@@ -77,6 +79,10 @@ export class Input {
       return;
     }
     if (['Space', 'Tab'].includes(e.code)) e.preventDefault();
+    if (e.code === 'Tab' && down && !e.repeat) {
+      this.onBag();
+      return;
+    }
     if (down && !e.repeat) {
       const map: Record<string, keyof Actions> = {
         Space: 'jumpPressed',
@@ -88,6 +94,7 @@ export class Input {
         Digit2: 'slot2Pressed',
         KeyQ: 'swapPressed',
         KeyH: 'healPressed',
+        KeyG: 'usePressed',
       };
       const a = map[e.code];
       if (a) this.latched.add(a);
@@ -158,6 +165,8 @@ export class Input {
       if (pressed(3)) this.latched.add('swapPressed');
       if (pressed(5)) this.latched.add('reloadPressed');
       if (pressed(4)) this.latched.add('healPressed');
+      if (pressed(13)) this.latched.add('usePressed');
+      if (pressed(8)) this.onBag();
       if (pressed(9)) this.onPause();
       this.prevPad = new Set(pad.buttons.flatMap((x, i) => (x.pressed ? [i] : [])));
     }
