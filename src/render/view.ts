@@ -1,0 +1,342 @@
+import * as THREE from 'three/webgpu';
+import { pass, screenUV, smoothstep, float, uniform, mix, vec4 } from 'three/tsl';
+import { bloom } from 'three/addons/tsl/display/BloomNode.js';
+import { angleDelta, dirFromYawPitch, lerpV, type Vec3 } from '../core/math';
+import type { GameEvent } from '../core/events';
+import { Layer } from '../physics/PhysicsWorld';
+import { PLAYER_ID, shoulderPivot, type Game } from '../sim/game';
+import { CharacterMaterials, CharacterVisual, OUTFITS, type CharacterPose } from './character';
+import { Effects } from './effects';
+import { Rain } from './rain';
+import { buildWorld, updateLamps, type WorldVisual } from './world';
+
+export type Quality = 'low' | 'medium' | 'high';
+
+const ARM = 2.7;
+const ARM_AIM = 1.45;
+const FOV = 62;
+const FOV_AIM = 46;
+
+/**
+ * Presentation: reads the simulation every frame and draws it. Holds no game state of its own
+ * beyond visual smoothing.
+ */
+export class View {
+  readonly renderer: THREE.WebGPURenderer;
+  readonly scene = new THREE.Scene();
+  readonly camera = new THREE.PerspectiveCamera(FOV, 1, 0.08, 260);
+  private pipeline!: THREE.RenderPipeline;
+  private bloomOn = uniform(1);
+  private hurt = uniform(0);
+  private world!: WorldVisual;
+  private game!: Game;
+  private mats = new CharacterMaterials();
+  private chars = new Map<string, CharacterVisual>();
+  private effects = new Effects();
+  private rain = new Rain();
+  private moon = new THREE.DirectionalLight('#7f97c4', 0.55);
+  /** Soft fill that follows the player so the character never disappears into the dark. */
+  private fill = new THREE.PointLight('#8fa6c9', 0.9, 7, 2);
+  private pickups = new Map<string, THREE.Object3D>();
+  private markers = new THREE.Group();
+  private armLen = ARM;
+  private fov = FOV;
+  private restored = false;
+  private time = 0;
+  private playerHitAt = -99;
+  private recoil = 0;
+  quality: Quality = 'high';
+  /** Smoothed health for the screen-edge damage tint. */
+  private hurtLevel = 0;
+
+  constructor(readonly canvas: HTMLCanvasElement) {
+    this.renderer = new THREE.WebGPURenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.05;
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+  }
+
+  async init(): Promise<void> {
+    await this.renderer.init();
+    this.scene.background = new THREE.Color('#0a0d14');
+    this.scene.fog = new THREE.FogExp2('#0b0f17', 0.026);
+    this.scene.add(new THREE.HemisphereLight('#3a4c70', '#120f0c', 0.55));
+    this.moon.position.set(-30, 50, 20);
+    this.moon.castShadow = true;
+    this.moon.shadow.mapSize.set(2048, 2048);
+    const sc = this.moon.shadow.camera;
+    sc.left = -32;
+    sc.right = 32;
+    sc.top = 32;
+    sc.bottom = -32;
+    sc.near = 1;
+    sc.far = 140;
+    this.moon.shadow.bias = -0.0008;
+    this.moon.shadow.normalBias = 0.03;
+    this.scene.add(this.moon, this.moon.target);
+    this.scene.add(this.effects.root, this.rain.mesh, this.markers, this.fill);
+
+    this.pipeline = new THREE.RenderPipeline(this.renderer);
+    const scenePass = pass(this.scene, this.camera);
+    const color = scenePass.getTextureNode('output');
+    const glow = bloom(color, 0.55, 0.45, 0.82);
+    const d = screenUV.sub(0.5).length();
+    const vignette = smoothstep(float(0.85), float(0.25), d);
+    const lit = color.add(glow.mul(this.bloomOn));
+    const graded = lit.mul(mix(float(0.55), float(1), vignette));
+    const edge = smoothstep(float(0.25), float(0.75), d).mul(this.hurt);
+    this.pipeline.outputNode = mix(graded, vec4(0.45, 0.02, 0.02, 1), edge.mul(0.6));
+    this.resize();
+  }
+
+  setQuality(q: Quality): void {
+    this.quality = q;
+    const dpr = window.devicePixelRatio || 1;
+    this.renderer.setPixelRatio(q === 'high' ? Math.min(dpr, 1.5) : q === 'medium' ? 1 : 0.8);
+    this.renderer.shadowMap.enabled = q !== 'low';
+    this.moon.castShadow = q !== 'low';
+    this.bloomOn.value = q === 'low' ? 0 : 1;
+    this.resize();
+  }
+
+  resize(): void {
+    const w = this.canvas.clientWidth || window.innerWidth;
+    const h = this.canvas.clientHeight || window.innerHeight;
+    this.renderer.setSize(w, h, false);
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+  }
+
+  /** Builds the visuals for a game. Rebuilding is needed only for a new level. */
+  attach(game: Game): void {
+    if (!this.world) {
+      this.world = buildWorld(game.level);
+      this.scene.add(this.world.root);
+      this.buildStatic(game);
+    }
+    if (this.game !== game) {
+      this.game = game;
+      game.events.on((e) => this.onEvent(e));
+    }
+    this.restored = game.flags.has('lightsRestored');
+    this.syncCharacters();
+  }
+
+  private buildStatic(game: Game): void {
+    for (const n of game.level.npcs) {
+      const c = new CharacterVisual(OUTFITS[n.outfit] ?? OUTFITS.ruth!, this.mats);
+      c.root.position.set(n.pos.x, n.pos.y, n.pos.z);
+      c.root.rotation.y = n.yaw;
+      this.scene.add(c.root);
+      this.chars.set(n.id, c);
+    }
+    const medMat = new THREE.MeshStandardMaterial({ color: '#d8d8d0', emissive: '#c22', emissiveIntensity: 0.6 });
+    const ammoMat = new THREE.MeshStandardMaterial({ color: '#4b5a3a', emissive: '#d8a84a', emissiveIntensity: 0.35 });
+    for (const pk of game.level.pickups) {
+      const m = new THREE.Mesh(pk.item === 'medkit' ? new THREE.BoxGeometry(0.34, 0.12, 0.24) : new THREE.BoxGeometry(0.22, 0.14, 0.14), pk.item === 'medkit' ? medMat : ammoMat);
+      m.position.set(pk.pos.x, pk.pos.y, pk.pos.z);
+      m.castShadow = true;
+      this.scene.add(m);
+      this.pickups.set(pk.id, m);
+    }
+    // Objects the mission asks the player to use.
+    const fuseMat = new THREE.MeshStandardMaterial({ color: '#c9a45a', emissive: '#ffcc66', emissiveIntensity: 0.4, metalness: 0.6, roughness: 0.4 });
+    const panelMat = new THREE.MeshStandardMaterial({ color: '#59605a', metalness: 0.5, roughness: 0.6 });
+    for (const it of game.level.interactables) {
+      if (it.id === 'fuse') {
+        const m = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.22, 10).rotateZ(Math.PI / 2), fuseMat);
+        m.position.set(it.pos.x, it.pos.y, it.pos.z);
+        m.name = 'fuse';
+        this.scene.add(m);
+      }
+      if (it.id === 'breaker') {
+        const m = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.9, 0.18), panelMat);
+        m.position.set(it.pos.x, it.pos.y, it.pos.z + 0.3);
+        this.scene.add(m);
+      }
+    }
+  }
+
+  /** Adds and removes character visuals to match the game's enemies. */
+  private syncCharacters(): void {
+    const g = this.game;
+    const ids = new Set<string>([PLAYER_ID, ...g.level.npcs.map((n) => n.id), ...g.enemies.map((e) => e.id)]);
+    for (const [id, c] of this.chars) {
+      if (!ids.has(id)) {
+        this.scene.remove(c.root);
+        this.chars.delete(id);
+      }
+    }
+    if (!this.chars.has(PLAYER_ID)) {
+      const c = new CharacterVisual(OUTFITS.eli!, this.mats);
+      this.scene.add(c.root);
+      this.chars.set(PLAYER_ID, c);
+    }
+    for (const e of g.enemies) {
+      if (this.chars.has(e.id)) continue;
+      const c = new CharacterVisual(OUTFITS[e.outfit] ?? OUTFITS.crewA!, this.mats);
+      this.scene.add(c.root);
+      this.chars.set(e.id, c);
+    }
+  }
+
+  private onEvent(e: GameEvent): void {
+    switch (e.type) {
+      case 'shot': {
+        const c = this.chars.get(e.shooter);
+        const from = new THREE.Vector3();
+        if (c) c.muzzle.getWorldPosition(from);
+        else from.set(e.from.x, e.from.y, e.from.z);
+        this.effects.tracer(from, e.to);
+        const dir = new THREE.Vector3(e.to.x - from.x, e.to.y - from.y, e.to.z - from.z).normalize();
+        this.effects.flash(from, dir);
+        if (e.shooter === PLAYER_ID) this.recoil = 1;
+        break;
+      }
+      case 'impact':
+        this.effects.impact(e.at, e.normal, e.surface === 'flesh');
+        break;
+      case 'damage':
+        if (e.target === PLAYER_ID) this.playerHitAt = this.time;
+        break;
+      case 'lights':
+        this.restored = e.restored;
+        break;
+    }
+  }
+
+  /** Draws one frame. `alpha` blends between the last two simulation steps. */
+  render(alpha: number, dt: number): void {
+    const g = this.game;
+    this.time += dt;
+    this.syncCharacters();
+    const p = g.player;
+
+    // Player.
+    const pos = lerpV(p.prevPos, p.pos, alpha);
+    const pc = this.chars.get(PLAYER_ID)!;
+    pc.root.position.set(pos.x, pos.y, pos.z);
+    pc.root.rotation.y = p.prevYaw + angleDelta(p.prevYaw, p.yaw) * alpha;
+    const weapon = (p.current as CharacterPose['weapon']) ?? null;
+    this.recoil = Math.max(0, this.recoil - dt * 8);
+    pc.update(
+      {
+        speed: p.speed,
+        grounded: p.grounded,
+        crouching: p.crouching,
+        aiming: weapon === 'pistol9' && (p.aiming || p.sinceAttack < 0.6),
+        aimPitch: p.aimPitch,
+        weapon,
+        swing: weapon === 'bat' && p.swingTimer > 0 ? Math.min(1, 1 - p.swingTimer / 0.714) : -1,
+        sinceHit: this.time - this.playerHitAt,
+        dead: !p.alive,
+        sinceDeath: 0,
+        recoil: this.recoil,
+      },
+      dt,
+    );
+
+    // Enemies.
+    for (const e of g.enemies) {
+      const c = this.chars.get(e.id);
+      if (!c) continue;
+      const ep = lerpV(e.prevPos, e.pos, alpha);
+      c.root.position.set(ep.x, ep.y, ep.z);
+      c.root.rotation.y = e.prevYaw + angleDelta(e.prevYaw, e.yaw) * alpha;
+      const dx = p.pos.x - e.pos.x;
+      const dz = p.pos.z - e.pos.z;
+      const pitch = Math.atan2(p.pos.y + 1.2 - (e.pos.y + 1.5), Math.hypot(dx, dz));
+      c.update(
+        {
+          speed: e.speed,
+          grounded: true,
+          crouching: e.crouching,
+          aiming: e.state === 'combat' && !e.crouching && e.reloadTimer <= 0,
+          aimPitch: pitch,
+          weapon: 'revolver_npc',
+          swing: -1,
+          sinceHit: 0.3 - e.hitTimer,
+          dead: e.state === 'dead',
+          sinceDeath: g.time - e.diedAt,
+          recoil: Math.max(0, 1 - (g.time - e.firedAt) * 8),
+        },
+        dt,
+      );
+    }
+    // Ruth idles; she turns toward the player when close.
+    for (const n of g.level.npcs) {
+      const c = this.chars.get(n.id);
+      if (!c) continue;
+      const near = Math.hypot(p.pos.x - n.pos.x, p.pos.z - n.pos.z) < 6;
+      const want = near ? Math.atan2(p.pos.x - n.pos.x, p.pos.z - n.pos.z) : n.yaw;
+      c.root.rotation.y += angleDelta(c.root.rotation.y, want) * Math.min(1, dt * 4);
+      c.update({ speed: 0, grounded: true, crouching: false, aiming: false, aimPitch: 0, weapon: null, swing: -1, sinceHit: 9, dead: false, sinceDeath: 0, recoil: 0 }, dt);
+    }
+
+    // Pickups bob and spin until taken.
+    for (const [id, m] of this.pickups) {
+      m.visible = !g.taken.has(id);
+      m.rotation.y += dt * 1.2;
+    }
+    const fuse = this.scene.getObjectByName('fuse');
+    if (fuse) fuse.visible = !g.flags.has('hasFuse');
+
+    this.updateCamera(alpha, dt);
+    updateLamps(this.world, this.time, this.restored, dt);
+    // Neon buzzes slightly.
+    for (const [i, l] of this.world.signLights.entries()) l.intensity = 6 * (0.9 + 0.1 * Math.sin(this.time * (7 + i) + i));
+    this.effects.update(dt);
+    this.rain.update(dt, this.camera.position);
+
+    const targetHurt = p.alive ? Math.max(0, (45 - p.health) / 45) * 0.8 + Math.max(0, 0.6 - (this.time - this.playerHitAt)) : 1;
+    this.hurtLevel += (targetHurt - this.hurtLevel) * Math.min(1, dt * 6);
+    this.hurt.value = this.hurtLevel;
+
+    this.renderer.info.reset();
+    if (this.quality === 'low') this.renderer.render(this.scene, this.camera);
+    else this.pipeline.render();
+  }
+
+  private updateCamera(alpha: number, dt: number): void {
+    const g = this.game;
+    const p = g.player;
+    const pos = lerpV(p.prevPos, p.pos, alpha);
+    const pivot = shoulderPivot({ pos, aimYaw: p.aimYaw, crouching: p.crouching, aiming: p.aiming });
+    const fwd = dirFromYawPitch(p.aimYaw, p.aimPitch);
+    const wantArm = p.aiming ? ARM_AIM : ARM;
+    this.armLen += (wantArm - this.armLen) * Math.min(1, dt * 12);
+    const wantFov = p.aiming ? FOV_AIM : p.sprinting ? FOV + 6 : FOV;
+    this.fov += (wantFov - this.fov) * Math.min(1, dt * 10);
+    if (Math.abs(this.camera.fov - this.fov) > 0.01) {
+      this.camera.fov = this.fov;
+      this.camera.updateProjectionMatrix();
+    }
+    const back = { x: -fwd.x, y: -fwd.y, z: -fwd.z };
+    const hit = g.physics.castRay(pivot, back, this.armLen + 0.25, { layers: Layer.World });
+    const arm = hit ? Math.max(0.25, hit.distance - 0.25) : this.armLen;
+    this.camera.position.set(pivot.x + back.x * arm, pivot.y + back.y * arm, pivot.z + back.z * arm);
+    this.camera.lookAt(pivot.x + fwd.x * 20, pivot.y + fwd.y * 20, pivot.z + fwd.z * 20);
+    // Hide the player's body when the camera is pushed into it.
+    this.chars.get(PLAYER_ID)!.root.visible = arm > 0.6;
+
+    this.fill.position.set(pos.x, pos.y + 2.6, pos.z);
+    this.moon.position.set(pos.x - 22, 45, pos.z + 16);
+    this.moon.target.position.set(pos.x, 0, pos.z);
+  }
+
+  /** Screen position (CSS pixels) of a world point, for HUD markers. */
+  project(v: Vec3): { x: number; y: number; behind: boolean; dist: number } {
+    const p = new THREE.Vector3(v.x, v.y, v.z);
+    const dist = p.distanceTo(this.camera.position);
+    p.project(this.camera);
+    const w = this.canvas.clientWidth;
+    const h = this.canvas.clientHeight;
+    return { x: ((p.x + 1) / 2) * w, y: ((1 - p.y) / 2) * h, behind: p.z > 1, dist };
+  }
+
+  stats(): { drawCalls: number; triangles: number } {
+    const r = this.renderer.info.render;
+    return { drawCalls: r.drawCalls, triangles: r.triangles };
+  }
+}

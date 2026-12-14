@@ -1,0 +1,159 @@
+import type { Vec3 } from '../core/math';
+
+/** What the player wants to do this step, read from keyboard, mouse or gamepad. */
+export interface Actions {
+  /** Strafe (-1 left .. 1 right) and forward (-1 back .. 1 forward). */
+  moveX: number;
+  moveZ: number;
+  sprint: boolean;
+  crouchPressed: boolean;
+  jumpPressed: boolean;
+  fire: boolean;
+  firePressed: boolean;
+  aim: boolean;
+  reloadPressed: boolean;
+  interact: boolean;
+  interactPressed: boolean;
+  slot1Pressed: boolean;
+  slot2Pressed: boolean;
+  swapPressed: boolean;
+  healPressed: boolean;
+}
+
+export const NO_ACTIONS: Actions = {
+  moveX: 0,
+  moveZ: 0,
+  sprint: false,
+  crouchPressed: false,
+  jumpPressed: false,
+  fire: false,
+  firePressed: false,
+  aim: false,
+  reloadPressed: false,
+  interact: false,
+  interactPressed: false,
+  slot1Pressed: false,
+  slot2Pressed: false,
+  swapPressed: false,
+  healPressed: false,
+};
+
+export interface PlayerState {
+  pos: Vec3;
+  prevPos: Vec3;
+  velX: number;
+  velZ: number;
+  velY: number;
+  /** Body facing. */
+  yaw: number;
+  prevYaw: number;
+  /** Camera aim, set from input every frame. */
+  aimYaw: number;
+  aimPitch: number;
+  grounded: boolean;
+  crouching: boolean;
+  sprinting: boolean;
+  aiming: boolean;
+  /** Horizontal speed, for animation. */
+  speed: number;
+  health: number;
+  stamina: number;
+  /** Seconds before stamina starts to come back. */
+  staminaDelay: number;
+  alive: boolean;
+  weapons: string[];
+  current: string | null;
+  mag: Record<string, number>;
+  reserve: Record<string, number>;
+  medkits: number;
+  healLeft: number;
+  fireCooldown: number;
+  reloadTimer: number;
+  /** Extra spread in degrees from recent shots. */
+  bloom: number;
+  /** Seconds since the last shot or swing, so the body keeps facing the aim. */
+  sinceAttack: number;
+  swingTimer: number;
+  swingHitDone: boolean;
+  interactTarget: string | null;
+  holdProgress: number;
+  stepDistance: number;
+  /** Recoil the camera should apply this frame (degrees), consumed by input. */
+  recoilPitch: number;
+  recoilYaw: number;
+}
+
+export type EnemyMode = 'idle' | 'combat' | 'dead';
+
+export interface Enemy {
+  id: string;
+  group: string;
+  role: 'anchor' | 'flanker';
+  outfit: string;
+  pos: Vec3;
+  prevPos: Vec3;
+  yaw: number;
+  prevYaw: number;
+  velY: number;
+  speed: number;
+  health: number;
+  state: EnemyMode;
+  crouching: boolean;
+  weapon: string;
+  mag: number;
+  reloadTimer: number;
+  fireCooldown: number;
+  burstLeft: number;
+  /** Delay between noticing the player and the first shot. */
+  reactTimer: number;
+  lastKnown: Vec3 | null;
+  lastSeenAt: number;
+  seesPlayer: boolean;
+  perceptionTimer: number;
+  cover: Vec3 | null;
+  coverTimer: number;
+  phaseTimer: number;
+  peeking: boolean;
+  path: Vec3[];
+  thinkTimer: number;
+  retreated: boolean;
+  hitTimer: number;
+  diedAt: number;
+  /** Set for one step when firing, for muzzle flash. */
+  firedAt: number;
+}
+
+export interface Stats {
+  shotsFired: number;
+  shotsHit: number;
+  headshots: number;
+  damageTaken: number;
+  kills: number;
+}
+
+export interface Snapshot {
+  version: 1;
+  savedAt: number;
+  missionId: string;
+  stepIndex: number;
+  /** True for a checkpoint taken before the step's start actions ran; they run again on load. */
+  pendingOnStart: boolean;
+  flags: string[];
+  time: number;
+  taken: string[];
+  stats: Stats;
+  player: {
+    pos: Vec3;
+    yaw: number;
+    health: number;
+    stamina: number;
+    weapons: string[];
+    current: string | null;
+    mag: Record<string, number>;
+    reserve: Record<string, number>;
+    medkits: number;
+  };
+  enemies: { id: string; pos: Vec3; health: number }[];
+}
+
+export type GameStatus = 'playing' | 'dead' | 'complete';
