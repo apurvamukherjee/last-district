@@ -330,4 +330,9 @@ async function boot(): Promise<void> {
   }
 }
 
+// ?inspect exposes the view and game on window.__ld, for checking visuals from the console.
+if (new URLSearchParams(location.search).has('inspect')) {
+  (window as unknown as { __ld: unknown }).__ld = { view, getGame: () => game };
+}
+
 void boot();

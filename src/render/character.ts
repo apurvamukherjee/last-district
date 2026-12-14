@@ -197,7 +197,7 @@ export class CharacterVisual {
     ];
     cp.add('top', lathe(torso, 0.64, 28));
     // Deltoids: flattened caps that carry the shoulder line out to the sleeves.
-    for (const sx of [-1, 1]) cp.add('top', new THREE.SphereGeometry(1, 16, 12), sx * 0.215, 0.49, -0.005, 0, 0, sx * 0.45, 0.085, 0.065, 0.085);
+    for (const sx of [-1, 1]) cp.add('top', new THREE.SphereGeometry(1, 16, 12), sx * 0.185, 0.48, -0.005, 0, 0, sx * 0.45, 0.075, 0.06, 0.075);
     // Collar: a flared band standing round the neck, open at the front.
     const collar = new THREE.CylinderGeometry(0.085, 0.11, 0.08, 20, 1, true, Math.PI * 0.12, Math.PI * 1.76);
     cp.add('top', collar, 0, 0.6, 0, 0, Math.PI, 0, 1, 1, 0.9);
@@ -285,10 +285,10 @@ export class CharacterVisual {
 
       // ---- arms: sleeves with elbow, cuff, and a hand with palm, fingers and thumb ----
       const shoulder = new THREE.Group();
-      shoulder.position.set(0.26 * side, 0.5, 0);
+      shoulder.position.set(0.2 * side, 0.48, 0);
       this.chest.add(shoulder);
       const sp = new Parts();
-      sp.add('top', lathe([[0.001, 0.05], [0.07, 0.04], [0.066, -0.1], [0.058, -0.28], [0.001, -0.31]], 0.92, 16));
+      sp.add('top', lathe([[0.001, 0.05], [0.064, 0.04], [0.062, -0.1], [0.055, -0.28], [0.001, -0.31]], 0.92, 16));
       sp.build(shoulder, m);
       const elbow = new THREE.Group();
       elbow.position.y = -0.29;
