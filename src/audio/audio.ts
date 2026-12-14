@@ -252,6 +252,126 @@ export class Audio {
         if (d) this.burst(d, { dur: 0.06, freq: 700, type: 'bandpass', gain: 0.1 });
         break;
       }
+      case 'vehicle': {
+        const d = this.out(null, 1);
+        if (!d) break;
+        if (e.kind === 'locked') {
+          this.burst(d, { dur: 0.08, freq: 900, type: 'bandpass', q: 3, gain: 0.25 });
+          break;
+        }
+        if (e.entered && e.kind === 'steal') this.burst(d, { dur: 0.35, freq: 4200, type: 'highpass', gain: 0.5, sweep: 0.6 });
+        // Door shutting: a dull thump with a little rattle.
+        this.burst(d, { dur: 0.12, freq: 160, type: 'lowpass', gain: 0.9 });
+        this.burst(d, { dur: 0.05, freq: 1800, type: 'bandpass', q: 2, gain: 0.15 });
+        break;
+      }
+      case 'horn': {
+        const d = this.out(e.at, 90);
+        if (d) {
+          this.tone(d, 392, 392, 0.4, 0.12, 'square');
+          this.tone(d, 466, 466, 0.4, 0.1, 'square');
+        }
+        break;
+      }
+      case 'crash': {
+        const d = this.out(e.at, 110);
+        if (!d) break;
+        const k = Math.min(1, e.speed / 25);
+        this.burst(d, { dur: 0.45, freq: 260, type: 'lowpass', gain: 0.6 + k * 0.9 });
+        this.burst(d, { dur: 0.25, freq: 2400, type: 'bandpass', q: 1.5, gain: 0.2 + k * 0.5, sweep: 0.5 });
+        break;
+      }
+      case 'spikes': {
+        const d = this.out(e.at, 80);
+        if (!d) break;
+        this.burst(d, { dur: 0.09, freq: 1300, type: 'bandpass', gain: 0.8 });
+        this.burst(d, { dur: 0.9, freq: 3000, type: 'highpass', gain: 0.25, attack: 0.02 });
+        break;
+      }
+      case 'wanted': {
+        if (e.level <= 0) break;
+        const d = this.out(null, 1);
+        if (d) this.tone(d, 220, 196, 0.5, 0.12, 'triangle');
+        break;
+      }
+    }
+  }
+
+  private engine: { osc: OscillatorNode; osc2: OscillatorNode; filt: BiquadFilterNode; gain: GainNode } | null = null;
+  private siren: { osc: OscillatorNode; gain: GainNode; pan: StereoPannerNode } | null = null;
+
+  /**
+   * Continuous car sounds, set every frame: the engine of the car the player drives (pitch from
+   * speed through four gears, louder on the throttle) and the nearest police siren.
+   */
+  cars(drive: { speed: number; throttle: number; health: number } | null, siren: { at: Vec3; t: number } | null): void {
+    const ctx = this.ctx;
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    if (drive && !this.engine) {
+      const osc = ctx.createOscillator();
+      osc.type = 'sawtooth';
+      const osc2 = ctx.createOscillator();
+      osc2.type = 'square';
+      const filt = ctx.createBiquadFilter();
+      filt.type = 'lowpass';
+      filt.Q.value = 2;
+      const gain = ctx.createGain();
+      gain.gain.value = 0;
+      const g2 = ctx.createGain();
+      g2.gain.value = 0.35;
+      osc.connect(filt);
+      osc2.connect(g2).connect(filt);
+      filt.connect(gain).connect(this.sfx);
+      osc.start();
+      osc2.start();
+      this.engine = { osc, osc2, filt, gain };
+    }
+    if (this.engine) {
+      if (drive) {
+        const v = Math.abs(drive.speed);
+        // Four gears: revs climb inside each band and drop at each change.
+        const bands = [0, 7, 15, 25, 60];
+        let gear = 0;
+        while (gear < 3 && v > bands[gear + 1]!) gear++;
+        const t = (v - bands[gear]!) / (bands[gear + 1]! - bands[gear]!);
+        const rpm = 34 + t * 46 + drive.throttle * 6;
+        this.engine.osc.frequency.setTargetAtTime(rpm, now, 0.05);
+        this.engine.osc2.frequency.setTargetAtTime(rpm * 0.5 + (drive.health < 30 ? Math.random() * 6 : 0), now, 0.05);
+        this.engine.filt.frequency.setTargetAtTime(260 + drive.throttle * 520 + v * 8, now, 0.08);
+        this.engine.gain.gain.setTargetAtTime(0.1 + Math.abs(drive.throttle) * 0.14, now, 0.1);
+      } else {
+        const e = this.engine;
+        e.gain.gain.setTargetAtTime(0, now, 0.08);
+        e.osc.stop(now + 0.5);
+        e.osc2.stop(now + 0.5);
+        this.engine = null;
+      }
+    }
+    if (siren && !this.siren) {
+      const osc = ctx.createOscillator();
+      osc.type = 'triangle';
+      const gain = ctx.createGain();
+      gain.gain.value = 0;
+      const pan = ctx.createStereoPanner();
+      osc.connect(gain).connect(pan).connect(this.sfx);
+      osc.start();
+      this.siren = { osc, gain, pan };
+    }
+    if (this.siren) {
+      if (siren) {
+        // A wail that rises and falls every four seconds.
+        const w = 0.5 - 0.5 * Math.cos((siren.t / 4) * Math.PI * 2);
+        this.siren.osc.frequency.setTargetAtTime(640 + w * 700, now, 0.03);
+        const { gain, pan } = this.place(siren.at, 220);
+        this.siren.gain.gain.setTargetAtTime(gain * 0.16, now, 0.1);
+        this.siren.pan.pan.setTargetAtTime(pan, now, 0.1);
+      } else {
+        const sNode = this.siren;
+        sNode.gain.gain.setTargetAtTime(0, now, 0.1);
+        sNode.osc.stop(now + 0.6);
+        this.siren = null;
+      }
     }
   }
 

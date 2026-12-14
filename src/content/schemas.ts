@@ -97,6 +97,9 @@ export const PropSchema = z.object({
     'firebarrel',
     'lantern',
     'worklamp',
+    'cablereel',
+    'metrocar',
+    'metroentrance',
   ]),
   pos: vec3,
   rotY: z.number().default(0),
@@ -131,7 +134,10 @@ export const InteractableSchema = z.object({
   showIf: z.string().optional(),
   hideIf: z.string().optional(),
   /** Always usable (when shown), not only as a mission target: a bed to sleep in. */
-  use: z.enum(['sleep']).optional(),
+  use: z.enum(['sleep', 'travel']).optional(),
+  /** For 'travel': where it takes the player, in world coordinates (not moved with the street). */
+  to: vec3.optional(),
+  toYaw: z.number().optional(),
 });
 
 export const PickupSchema = z.object({
@@ -174,6 +180,18 @@ export const StoreSchema = z.object({
 export type StoreDef = z.infer<typeof StoreSchema>;
 
 const Rect = z.object({ x0: z.number(), x1: z.number(), z0: z.number(), z1: z.number() });
+
+/** A drivable car placed in a level. `yaw` follows the simulation: facing (sin yaw, cos yaw). */
+export const CarSchema = z.object({
+  id: z.string(),
+  model: z.enum(['sedan', 'wagon', 'pickup', 'coupe']),
+  pos: vec3,
+  yaw: z.number(),
+  color: z.string(),
+  /** The player's own: getting in is no crime and it starts in the garage. */
+  owned: z.boolean().default(false),
+});
+export type CarDef = z.infer<typeof CarSchema>;
 export type RectDef = z.infer<typeof Rect>;
 
 export const LightSchema = z.object({
@@ -195,7 +213,7 @@ export const LevelSchema = z.object({
   id: z.string(),
   name: z.string(),
   /** A street runs along X between two junctions; a junction is the 16 m crossing between streets. */
-  kind: z.enum(['street', 'junction']).default('street'),
+  kind: z.enum(['street', 'junction', 'underground']).default('street'),
   /** Length of the street between junctions (sidewalk end to sidewalk end). */
   span: z.number().positive().default(156),
   /** Junction arms closed by a barricade: +x, -x, +z, -z. */
@@ -205,7 +223,7 @@ export const LevelSchema = z.object({
   playerStartYaw: z.number(),
   buildings: z.array(BuildingSchema),
   /** Plain solid blocks: walls, fences and the barricades that close the block. */
-  walls: z.array(Box.extend({ id: z.string(), style: z.enum(['brick', 'fence', 'concrete', 'invisible']) })),
+  walls: z.array(Box.extend({ id: z.string(), style: z.enum(['brick', 'fence', 'concrete', 'tile', 'invisible']) })),
   props: z.array(PropSchema),
   lamps: z.array(LampSchema),
   interactables: z.array(InteractableSchema),
@@ -238,6 +256,8 @@ export const LevelSchema = z.object({
   /** Hand-placed searchable spots; dumpsters, crates and some cars get one automatically. */
   loot: z.array(LootSpotSchema).default([]),
   stores: z.array(StoreSchema).default([]),
+  /** Cars that can be driven: parked at the kerb, or the player's own in a garage. */
+  cars: z.array(CarSchema).default([]),
 });
 export type LevelDef = z.infer<typeof LevelSchema>;
 export type LevelInput = z.input<typeof LevelSchema>;

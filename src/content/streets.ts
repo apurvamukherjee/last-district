@@ -23,6 +23,8 @@ export interface StreetOptions {
   /** Signs already used elsewhere, so the district never repeats a shop. */
   usedSigns: Set<string>;
   extra?: Place;
+  /** Halvorsen Heights: narrow row houses and corner stores instead of shopfronts and warehouses. */
+  residential?: boolean;
 }
 
 /** Hand-authored content for one street, in its local frame. */
@@ -60,6 +62,17 @@ const SIGNS: [string, string][] = [
   ['SHAMROCK TAVERN', '#5aff9c'],
 ];
 
+const HOME_SIGNS: [string, string][] = [
+  ['HALVORSEN MARKET', '#ffd24a'],
+  ['DUFFY CORNER STORE', '#5aff9c'],
+  ['SPIN CITY WASH', '#7cf2ff'],
+  ['LINDEN VIDEO', '#ff4fd8'],
+  ["PAULIE'S SUBS", '#ff6a3d'],
+  ['HEIGHTS HARDWARE', '#ffb347'],
+  ['ST. AGNES THRIFT', '#c8c8ff'],
+  ['ASHBY LIQUORS', '#6bd2ff'],
+];
+
 const CAR_COLORS = ['#5b1d24', '#1f4e5a', '#b8a888', '#1d2a4d', '#6b6f72', '#d8d2c0', '#3c4a2a', '#7a2a16', '#2b2b30', '#80331c', '#4a3b2a', '#8a8f94'];
 const STYLES = ['brick', 'brick', 'brick', 'redbrick', 'redbrick', 'stone', 'concrete', 'clapboard'] as const;
 const HEIGHT: Record<(typeof STYLES)[number], [number, number]> = {
@@ -70,6 +83,9 @@ const HEIGHT: Record<(typeof STYLES)[number], [number, number]> = {
   clapboard: [7, 9],
 };
 const WIDTHS = [10, 12, 14, 16, 18, 20, 24];
+/** Row houses: narrow fronts, low roofs, mostly timber with the odd brick terrace and garage. */
+const HOME_WIDTHS = [7, 7.5, 8, 8, 9, 10, 12];
+const HOME_STYLES = ['clapboard', 'clapboard', 'clapboard', 'redbrick', 'brick', 'garage'] as const;
 const AWNINGS = ['a', 'b', 'c', 'd'] as const;
 const ALLEY = 5;
 const ALLEY_DEPTH = 12;
@@ -119,6 +135,13 @@ export function generateStreet(o: StreetOptions): LevelInput {
         last = null;
         continue;
       }
+      if (o.residential) {
+        const b = homeFront(x, room, side);
+        buildings.push(b);
+        last = b;
+        x = b.x1;
+        continue;
+      }
       let w = WIDTHS[Math.floor(rand() * WIDTHS.length)]!;
       if (room - w < 8) w = room;
       const style = STYLES[Math.floor(rand() * STYLES.length)]!;
@@ -154,6 +177,41 @@ export function generateStreet(o: StreetOptions): LevelInput {
       last = b;
       x += w;
     }
+  }
+
+  /** One row house, corner store or garage in Halvorsen Heights; the windows are mostly lit. */
+  function homeFront(x: number, room: number, side: 1 | -1): BuildingIn {
+    let w = HOME_WIDTHS[Math.floor(rand() * HOME_WIDTHS.length)]!;
+    if (room - w < 7) w = room;
+    const kind = HOME_STYLES[Math.floor(rand() * HOME_STYLES.length)]!;
+    const garage = kind === 'garage' && w <= 10;
+    const style = garage ? 'concrete' : kind === 'garage' ? 'clapboard' : kind;
+    const h = garage ? 4.5 : style === 'clapboard' ? 7 + Math.round(rand() * 6) / 2 : 8.5 + Math.round(rand() * 5) / 2;
+    const depth = garage ? 8 : Math.min(maxDepth, 11 + Math.round(rand() * 5));
+    const b: BuildingIn = {
+      id: `${o.id}-b${n++}`,
+      x0: x,
+      x1: x + w,
+      z0: side > 0 ? 8 : -8 - depth,
+      z1: side > 0 ? 8 + depth : -8,
+      h,
+      style,
+      faces: side,
+      lit: garage ? 0 : 0.3 + rand() * 0.28,
+    };
+    if (!garage && w >= 8 && rand() < 0.1) {
+      const start = Math.floor(rand() * HOME_SIGNS.length);
+      for (let k = 0; k < HOME_SIGNS.length; k++) {
+        const [s, c] = HOME_SIGNS[(start + k) % HOME_SIGNS.length]!;
+        if (o.usedSigns.has(s)) continue;
+        o.usedSigns.add(s);
+        b.sign = s;
+        b.signColor = c;
+        b.awning = AWNINGS[Math.floor(rand() * AWNINGS.length)]!;
+        break;
+      }
+    }
+    return b;
   }
 
   function addAlley(x: number, side: 1 | -1): void {
@@ -193,8 +251,12 @@ export function generateStreet(o: StreetOptions): LevelInput {
       });
     }
   }
-  if (rand() < 0.5) {
-    props.push({ id: `${o.id}-wreck${n++}`, kind: 'sedan', pos: p(-half * 0.4 + rand() * half * 0.8, 0, (rand() - 0.5) * 2.4), rotY: 0.3 + rand() * 0.6, color: CAR_COLORS[Math.floor(rand() * CAR_COLORS.length)]!, cover: true });
+  // Kettle Row's abandoned cars sit nosed into the kerb, clear of the traffic lanes.
+  if (!o.residential && rand() < 0.5) {
+    const side = rand() < 0.5 ? 1 : -1;
+    const x = -half * 0.4 + rand() * half * 0.8;
+    const free = !props.some((q) => (q.kind === 'sedan' || q.kind === 'van') && Math.sign(q.pos.z) === side && Math.abs(q.pos.x - x) < 6);
+    if (free) props.push({ id: `${o.id}-wreck${n++}`, kind: 'sedan', pos: p(x, 0, side * 3.7), rotY: (side > 0 ? 0 : Math.PI) + 0.14, color: CAR_COLORS[Math.floor(rand() * CAR_COLORS.length)]!, cover: true });
   }
 
   // ---- street furniture -------------------------------------------------------------------
@@ -235,6 +297,7 @@ export function generateStreet(o: StreetOptions): LevelInput {
     lights: ex.lights ?? [],
     loot: ex.loot ?? [],
     stores: ex.stores ?? [],
+    cars: ex.cars ?? [],
   };
 }
 

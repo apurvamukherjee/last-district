@@ -25,7 +25,6 @@ export const PLACES: Record<string, Place> = {
       },
     ],
     props: [
-      { id: 'garage-car', kind: 'sedan', pos: p(-2, 0, 15), rotY: Math.PI / 2 + 0.1, color: '#4a3b2a', cover: true },
       { id: 'garage-bench', kind: 'counter', pos: p(-11, 0, 21.6), cover: true },
       { id: 'garage-shelf', kind: 'shelf', pos: p(3.4, 0, 18), rotY: Math.PI / 2 },
       { id: 'garage-lamp', kind: 'worklamp', pos: p(-13, 0, 14), rotY: Math.PI / 2 },
@@ -39,6 +38,8 @@ export const PLACES: Record<string, Place> = {
     ],
     nav: [p(-8, 0, 10.5), p(-8, 0, 15), p(-8, 0, 19.5)],
     zones: [{ id: 'garage', x0: -14, x1: 4, z0: 8, z1: 24 }],
+    // Ostrowski's old wagon, nosed toward the roller door. The garage is where cars are kept safe.
+    cars: [{ id: 'ostrowski-wagon', model: 'wagon', pos: p(-1.5, 0, 16.5), yaw: Math.PI + 0.62, color: '#4a3b2a', owned: true }],
   },
 
   // Harrow Street: the Kessler Arms, where Tomas rents a ground-floor flat.
@@ -81,7 +82,10 @@ export const PLACES: Record<string, Place> = {
       { id: 'metro-barrel', pos: p(-4, 1.5, 12.5), color: '#ff9a45', intensity: 22, range: 16, flicker: true, area: { x0: -9, x1: 9, z0: 8, z1: 24 } },
       { id: 'metro-sign', pos: p(0, 3.6, 21.6), color: '#cfe0ff', intensity: 8, range: 9 },
     ],
-    interactables: [{ id: 'metrogate', pos: p(0, 1.2, 21.4), radius: 2.4, prompt: 'cut the padlock', hold: 3 }],
+    interactables: [
+      { id: 'metrogate', pos: p(0, 1.2, 21.4), radius: 2.4, prompt: 'cut the padlock', hold: 3 },
+      { id: 'metro-down-kettle', pos: p(0, 1.2, 21.2), radius: 2.4, prompt: 'go down to the metro', use: 'travel', to: { x: 103, y: -40, z: 45 }, toYaw: 0, showIf: 'gateOpen' },
+    ],
     spawns: [
       { id: 'metro-1', group: 'metro', pos: p(-5, 0, 19), role: 'anchor', outfit: 'crewB', weapon: 'shotgun_npc' },
       { id: 'metro-2', group: 'metro', pos: p(5, 0, 15), role: 'anchor', outfit: 'crewA' },
@@ -90,6 +94,27 @@ export const PLACES: Record<string, Place> = {
     lanes: [{ x0: -9, x1: 9, z0: 8, z1: 24 }],
     nav: [p(0, 0, 10), p(-5, 0, 16), p(5, 0, 16)],
     zones: [{ id: 'metro-plaza', x0: -9, x1: 9, z0: 8, z1: 24 }],
+  },
+
+  // Mercer Avenue in the Heights: Halvorsen station's entrance, open and still lit.
+  'mercer-h2': {
+    clear: [{ side: 1, x0: -9, x1: 9 }],
+    walls: [
+      { id: 'hplaza-w', x0: -9.4, x1: -9, z0: 8, z1: 24, h: 5, style: 'brick' },
+      { id: 'hplaza-e', x0: 9, x1: 9.4, z0: 8, z1: 24, h: 5, style: 'brick' },
+      { id: 'hplaza-back', x0: -9.4, x1: 9.4, z0: 24, z1: 24.6, h: 5, style: 'brick' },
+    ],
+    props: [
+      { id: 'halv-entrance', kind: 'metroentrance', pos: p(0, 0, 19.4), rotY: Math.PI },
+      { id: 'halv-newsbox', kind: 'newsbox', pos: p(-6.5, 0, 10) },
+      { id: 'halv-phone-top', kind: 'phonebooth', pos: p(7.6, 0, 13), rotY: -Math.PI / 2 },
+    ],
+    lights: [{ id: 'halv-entrance', pos: p(0, 3.4, 18), color: '#dfe8ff', intensity: 12, range: 12, area: { x0: -9, x1: 9, z0: 8, z1: 24 } }],
+    interactables: [
+      { id: 'metro-down-halvorsen', pos: p(0, 1.2, 17.6), radius: 2.6, prompt: 'go down to the metro', use: 'travel', to: { x: 103, y: -40, z: 345 }, toYaw: Math.PI },
+    ],
+    nav: [p(0, 0, 12), p(-5, 0, 18), p(5, 0, 18)],
+    zones: [{ id: 'metro-plaza-h', x0: -9, x1: 9, z0: 8, z1: 24 }],
   },
 
   // Tanner Street, east: the Kestrel Security depot, fenced and lit by its own generator.

@@ -104,6 +104,7 @@ export class Input {
         KeyQ: 'swapPressed',
         KeyH: 'healPressed',
         KeyG: 'usePressed',
+        KeyF: 'vehiclePressed',
       };
       const a = map[e.code];
       if (a) this.latched.add(a);
@@ -144,6 +145,9 @@ export class Input {
   }
 
   /** Actions for one simulation step. Latched presses are cleared once read. */
+  /** Throttle from the last actions() call, for the engine sound. */
+  lastThrottle = 0;
+
   actions(): Actions {
     if (!this.enabled) return NO_ACTIONS;
     const k = (c: string) => this.keys.has(c);
@@ -154,6 +158,9 @@ export class Input {
     a.fire = this.mouse.has(0);
     a.aim = this.mouse.has(2);
     a.interact = k('KeyE');
+    a.throttle = a.moveZ;
+    a.handbrake = k('Space');
+    a.horn = k('KeyH');
 
     const pad = this.pad();
     if (pad) {
@@ -167,6 +174,12 @@ export class Input {
       a.fire ||= (pad.buttons[7]?.value ?? 0) > 0.4;
       a.aim ||= (pad.buttons[6]?.value ?? 0) > 0.4;
       a.interact ||= b(2);
+      // Driving: right trigger accelerates, left brakes and reverses, A is the handbrake.
+      const rt = pad.buttons[7]?.value ?? 0;
+      const lt = pad.buttons[6]?.value ?? 0;
+      if (Math.abs(rt - lt) > Math.abs(a.throttle)) a.throttle = rt - lt;
+      a.handbrake ||= b(0);
+      a.horn ||= b(10);
       if (pressed(7)) this.latched.add('firePressed');
       if (pressed(0)) this.latched.add('jumpPressed');
       if (pressed(1)) this.latched.add('crouchPressed');
@@ -176,11 +189,13 @@ export class Input {
       if (pressed(4)) this.latched.add('healPressed');
       if (pressed(13)) this.latched.add('usePressed');
       if (pressed(11)) this.latched.add('dodgePressed');
+      if (pressed(12)) this.latched.add('vehiclePressed');
       if (pressed(8)) this.onBag();
       if (pressed(17)) this.onMap();
       if (pressed(9)) this.onPause();
       this.prevPad = new Set(pad.buttons.flatMap((x, i) => (x.pressed ? [i] : [])));
     }
+    this.lastThrottle = a.throttle;
     const len = Math.hypot(a.moveX, a.moveZ);
     if (len > 1) {
       a.moveX /= len;

@@ -52,6 +52,7 @@ export function interiorWalls(b: BuildingDef): WorldBox[] {
 
 /** Raised sidewalks of a street or the four corners of a junction, in the level's own frame. */
 export function sidewalkRects(level: LevelDef): RectDef[] {
+  if (level.kind === 'underground') return [];
   if (level.kind === 'junction') {
     const out: RectDef[] = [];
     for (const sx of [1, -1]) for (const sz of [1, -1]) out.push({ x0: sx > 0 ? 5 : -8, x1: sx > 0 ? 8 : -5, z0: sz > 0 ? 5 : -8, z1: sz > 0 ? 8 : -5 });

@@ -1,15 +1,18 @@
 import { mulberry32 } from '../core/math';
 import { KETTLE_ROW_INPUT } from './kettleRow';
 import { PLACES } from './places';
-import type { Placement } from './placement';
+import { METRO_LEVEL } from './metro';
+import { IDENTITY, type Placement } from './placement';
 import { LevelSchema, type LevelDef, type LevelInput } from './schemas';
 import { generateJunction, generateStreet } from './streets';
 
 /**
- * Kettle Row district: a grid of three east-west streets crossed by four avenues. Kettle Row's
- * hero block sits in the middle; the rest is generated from seeds, with hand-placed buildings
- * where the story needs them. +Z is north. Each street is authored in its own frame and placed
- * by a quarter turn, so the simulation and the renderer share one description of every block.
+ * The playable city: Kettle Row (three east-west streets crossed by four avenues) and, north of
+ * it, the row houses of Halvorsen Heights on two more streets the same avenues run on into.
+ * Kettle Row's hero block sits in the middle; the rest is generated from seeds, with hand-placed
+ * buildings where the story needs them. +Z is north. Each street is authored in its own frame
+ * and placed by a quarter turn, so the simulation and the renderer share one description of
+ * every block.
  */
 export const AVENUES = [
   { x: -214, name: 'Foundry Avenue', key: 'foundry' },
@@ -21,12 +24,39 @@ export const STREETS = [
   { z: -128, name: 'Tanner Street', key: 'tanner' },
   { z: 0, name: 'Kettle Row', key: 'kettle' },
   { z: 128, name: 'Harrow Street', key: 'harrow' },
+  { z: 256, name: 'Linden Street', key: 'linden' },
+  { z: 384, name: 'Ashby Street', key: 'ashby' },
 ] as const;
+
+export type DistrictId = 'kettle' | 'halvorsen';
+
+export interface DistrictInfo {
+  id: DistrictId;
+  name: string;
+  /** Whether the grid still runs here: lamps on, windows lit, signals working. */
+  powered: boolean;
+  bounds: { x0: number; x1: number; z0: number; z1: number };
+}
+
+/** Halvorsen Heights starts halfway up the avenues between Harrow Street and Linden Street. */
+export const DISTRICT_LINE_Z = 192;
+
+export const DISTRICTS: DistrictInfo[] = [
+  { id: 'kettle', name: 'Kettle Row', powered: false, bounds: { x0: -236, x1: 236, z0: -150, z1: DISTRICT_LINE_Z } },
+  { id: 'halvorsen', name: 'Halvorsen Heights', powered: true, bounds: { x0: -236, x1: 236, z0: DISTRICT_LINE_Z, z1: 406 } },
+];
+
+/** Which district a point on the street is in. */
+export function districtAt(x: number, z: number): DistrictInfo {
+  void x;
+  return z >= DISTRICT_LINE_Z ? DISTRICTS[1]! : DISTRICTS[0]!;
+}
 
 export interface Segment {
   id: string;
   /** Street name shown on the map and minimap. */
   name: string;
+  district: DistrictId;
   level: LevelDef;
   at: Placement;
 }
@@ -50,6 +80,8 @@ export interface District {
 }
 
 const SPAN_SIDE = 112;
+/** Avenue blocks from south to north: the two in Kettle Row keep their old names. */
+const AVENUE_PART = ['s', 'n', 'h1', 'h2'] as const;
 /** Side streets keep their first and last 26 m clear for the corner buildings of the cross street. */
 const SIDE_BUILD: [number, number] = [-30, 30];
 
@@ -70,21 +102,23 @@ export function buildDistrict(): District {
       const part = i === 0 ? 'w' : i === 1 ? 'c' : 'e';
       const id = `${st.key}-${part}`;
       if (st.key === 'kettle' && part === 'c') {
-        segments.push({ id: 'kettle-row', name: st.name, level: LevelSchema.parse(KETTLE_ROW_INPUT), at: { x: 0, z: 0, rot: 0 } });
+        segments.push({ id: 'kettle-row', name: st.name, district: 'kettle', level: LevelSchema.parse(KETTLE_ROW_INPUT), at: { x: 0, z: 0, rot: 0 } });
         continue;
       }
       const span = b.x - a.x - 16;
+      const district = districtAt(cx, st.z);
       const level = generateStreet({
         id,
         name: st.name,
         span,
         seed: seed++,
-        power: 0.12,
+        power: district.powered ? 0.82 : 0.12,
         grid: GRIDS[id],
         usedSigns,
         extra: PLACES[id],
+        residential: district.id === 'halvorsen',
       });
-      segments.push({ id, name: st.name, level: LevelSchema.parse(level), at: { x: cx, z: st.z, rot: 0 } });
+      segments.push({ id, name: st.name, district: district.id, level: LevelSchema.parse(level), at: { x: cx, z: st.z, rot: 0 } });
     }
   }
 
@@ -93,21 +127,25 @@ export function buildDistrict(): District {
     for (let j = 0; j < STREETS.length - 1; j++) {
       const s0 = STREETS[j]!;
       const s1 = STREETS[j + 1]!;
-      const id = `${av.key}-${j === 0 ? 's' : 'n'}`;
+      const id = `${av.key}-${AVENUE_PART[j]}`;
       const corner = cornerWalls(id);
       const extra = PLACES[id] ?? {};
+      const zMid = (s0.z + s1.z) / 2;
+      // The avenue blocks between Harrow and Linden straddle the district line; they take after Halvorsen.
+      const district = districtAt(av.x, zMid + 1);
       const level = generateStreet({
         id,
         name: av.name,
         span: SPAN_SIDE,
         seed: seed++,
         build: SIDE_BUILD,
-        power: 0.12,
+        power: district.powered ? 0.8 : 0.12,
         grid: GRIDS[id],
         usedSigns,
         extra: { ...extra, walls: [...(extra.walls ?? []), ...corner] },
+        residential: district.id === 'halvorsen',
       });
-      segments.push({ id, name: av.name, level: LevelSchema.parse(level), at: { x: av.x, z: (s0.z + s1.z) / 2, rot: 1 } });
+      segments.push({ id, name: av.name, district: district.id, level: LevelSchema.parse(level), at: { x: av.x, z: zMid, rot: 1 } });
     }
   }
 
@@ -122,12 +160,16 @@ export function buildDistrict(): District {
       if (st.z === Math.max(...zs)) closed.push('pz');
       if (st.z === Math.min(...zs)) closed.push('nz');
       const id = `x-${av.key}-${st.key}`;
-      const level = LevelSchema.parse(generateJunction(id, closed, seed++, 0.3));
-      segments.push({ id, name: `${av.name} & ${st.name}`, level, at: { x: av.x, z: st.z, rot: 0 } });
+      const district = districtAt(av.x, st.z);
+      const level = LevelSchema.parse(generateJunction(id, closed, seed++, district.powered ? 0.9 : 0.3));
+      segments.push({ id, name: `${av.name} & ${st.name}`, district: district.id, level, at: { x: av.x, z: st.z, rot: 0 } });
     }
   }
 
-  cached = { segments, cores: blockCores(), backdrop: backdrop(), bounds: { x0: -236, x1: 236, z0: -150, z1: 150 } };
+  // The metro runs under Mercer Avenue from Kettle Row to the Heights; authored in world space.
+  segments.push({ id: 'metro', name: 'Metro Line 2', district: 'kettle', level: LevelSchema.parse(METRO_LEVEL), at: IDENTITY });
+
+  cached = { segments, cores: blockCores(), backdrop: backdrop(), bounds: { x0: -236, x1: 236, z0: -150, z1: 406 } };
   return cached;
 }
 
@@ -185,16 +227,19 @@ function backdrop(): BlockBox[] {
       t += w + gap;
     }
   };
-  // Beyond the outer streets, two rows deep on every side.
-  row(-330, 330, 166, 196, 'x', 10, 26);
-  row(-330, 330, 204, 240, 'x', 14, 34);
+  const north = STREETS[STREETS.length - 1]!.z;
+  // Beyond the outer streets, two rows deep on every side; Meridian's towers rise to the north.
+  row(-330, 330, north + 38, north + 68, 'x', 14, 30);
+  row(-330, 330, north + 76, north + 112, 'x', 24, 56);
   row(-330, 330, -196, -166, 'x', 10, 26);
   row(-330, 330, -240, -204, 'x', 14, 34);
-  row(-276, -246, -166, 166, 'z', 10, 24);
-  row(-320, -284, -166, 166, 'z', 14, 32);
-  // The docks to the east: long low warehouses.
-  row(246, 290, -166, 166, 'z', 7, 12);
-  row(298, 340, -166, 166, 'z', 6, 10);
+  row(-276, -246, -166, north + 22, 'z', 10, 24);
+  row(-320, -284, -166, north + 22, 'z', 14, 32);
+  // The docks to the east: long low warehouses beside Kettle Row, houses further up.
+  row(246, 290, -166, DISTRICT_LINE_Z, 'z', 7, 12);
+  row(298, 340, -166, DISTRICT_LINE_Z, 'z', 6, 10);
+  row(246, 276, DISTRICT_LINE_Z + 8, north + 22, 'z', 8, 14);
+  row(284, 320, DISTRICT_LINE_Z + 8, north + 22, 'z', 10, 20);
   // Along the barricaded stubs, so the closed roads look like they carry on into the city.
   for (const st of STREETS) {
     for (const sgn of [1, -1]) {

@@ -54,7 +54,14 @@ import {
   spendStamina,
   tickStamina,
 } from './survival';
-import type { Actions, Enemy, GameStatus, InteractKind, PlayerState, Snapshot, Stats } from './types';
+import type { Actions, Enemy, GameStatus, InteractKind, PlayerState, SavedVehicle, Snapshot, Stats } from './types';
+import { RoadGraph, type Point2 } from './roads';
+import { Traffic } from './traffic';
+import { Police } from './police';
+import { enterKind, enterVehicle, runOver, shotThroughCar, updateDriving, vehicleNear } from './driving';
+import { CAR_MODELS, damageVehicle, makeVehicle, type CarModelId, type Livery, type Vehicle } from './vehicles';
+import { Layer } from '../physics/PhysicsWorld';
+import { UNDERGROUND_Y } from '../content/metro';
 
 export const PLAYER_ID = 'player';
 export const PLAYER_RADIUS = 0.32;
@@ -121,6 +128,8 @@ export class Game implements MissionHost {
   searched = new Map<string, number>();
   stats: Stats = { shotsFired: 0, shotsHit: 0, headshots: 0, damageTaken: 0, kills: 0 };
   status: GameStatus = 'playing';
+  /** The chapter is finished and the city stays open: no main mission runs. */
+  roaming = false;
   time = 0;
   objective = '';
   lastCheckpoint: Snapshot | null = null;
@@ -129,6 +138,15 @@ export class Game implements MissionHost {
   readonly level: LevelDef;
   readonly clock: WorldClock;
   readonly crowd: Crowd;
+  /** Every car in the world by id: parked, in traffic, police, and the player's. */
+  vehicles = new Map<string, Vehicle>();
+  readonly roads: RoadGraph;
+  readonly traffic: Traffic;
+  readonly police: Police;
+  /** Random numbers for traffic and police, kept apart so they don't shift story outcomes. */
+  readonly ambientRand: () => number;
+  /** When each character or person was last hit by a car, so one pass is one hit. */
+  private carHits = new Map<string, number>();
 
   constructor(
     readonly world: GameWorld,
@@ -137,6 +155,7 @@ export class Game implements MissionHost {
     opts: GameOptions = {},
   ) {
     this.rand = mulberry32(opts.seed ?? 1994);
+    this.ambientRand = mulberry32((opts.seed ?? 1994) + 31);
     this.clock = new WorldClock(opts.seed ?? 1994);
     this.difficulty = opts.difficulty ?? 1;
     this.onCheckpoint = opts.onCheckpoint;
@@ -152,6 +171,162 @@ export class Game implements MissionHost {
     physics.addCharacter(PLAYER_ID, this.player.pos, PLAYER_RADIUS, PLAYER_HALF_HEIGHT);
     this.campaign = 'main' in story ? story : singleMission(story);
     this.mission = new MissionRunner(this.campaign.main[0]!, this);
+    this.roads = world.segments.length > 1 ? RoadGraph.fromDistrict() : new RoadGraph();
+    this.traffic = new Traffic(this, this.roads);
+    this.police = new Police(this, this.roads);
+    this.spawnLevelCars();
+  }
+
+  // ---- cars -------------------------------------------------------------
+
+  /** The kerbside cars and the player's own car, as the level places them. */
+  private spawnLevelCars(saved?: SavedVehicle[]): void {
+    const keep = new Set(saved?.map((v) => v.id) ?? []);
+    for (const c of this.level.cars) {
+      if (this.vehicles.has(c.id) || keep.has(c.id)) continue;
+      // With a save, the player's car is wherever the save left it.
+      if (c.owned && saved) continue;
+      this.addVehicle(makeVehicle(c.id, c.model, c.pos, c.yaw, { color: c.color, role: c.owned ? 'owned' : 'parked' }));
+    }
+    for (const v of saved ?? []) {
+      if (this.vehicles.has(v.id)) continue;
+      const def = this.level.cars.find((c) => c.id === v.id);
+      const model = (v.model in CAR_MODELS ? v.model : 'sedan') as CarModelId;
+      this.addVehicle(
+        makeVehicle(v.id, model, v.pos, v.yaw, {
+          color: v.color,
+          livery: v.livery as Livery,
+          role: def?.owned ? 'owned' : 'parked',
+          health: v.health,
+          taken: !def?.owned,
+        }),
+      );
+    }
+  }
+
+  addVehicle(v: Vehicle): void {
+    v.pos.y = this.world.ground.heightAt(v.pos.x, v.pos.z);
+    this.vehicles.set(v.id, v);
+    this.physics.addVehicle(v.id, v.pos, v.yaw, CAR_MODELS[v.model].half);
+  }
+
+  removeVehicle(id: string): void {
+    if (!this.vehicles.has(id) || this.player.vehicle === id) return;
+    this.vehicles.delete(id);
+    this.physics.removeVehicle(id);
+  }
+
+  /** The car the player is driving. */
+  playerCar(): Vehicle | null {
+    return this.player.vehicle ? this.vehicles.get(this.player.vehicle) ?? null : null;
+  }
+
+  /** Whether a spot is close or in front of the camera, so nothing may pop in or out there. */
+  isWatched(pos: Vec3): boolean {
+    const p = this.player.pos;
+    const d = distXZ(pos, p);
+    if (d < 50) return true;
+    const f = { x: Math.sin(this.player.aimYaw), z: Math.cos(this.player.aimYaw) };
+    return d < 200 && ((pos.x - p.x) * f.x + (pos.z - p.z) * f.z) / d > 0.5;
+  }
+
+  /** People standing in the road, whom traffic stops for. */
+  peopleOnRoad(): Point2[] {
+    const out: Point2[] = [];
+    const p = this.player;
+    if (!p.vehicle && p.alive) out.push(p.pos);
+    for (const e of this.enemies) if (e.state !== 'dead') out.push(e.pos);
+    for (const ped of this.crowd.peds) if (ped.state === 'down' || ped.state === 'flee') out.push(ped.pos);
+    return out;
+  }
+
+  /** Someone who could see a spot and phone it in: a person on the sidewalk or a driver. */
+  witnessFor(at: Vec3, range: number): { ped: string | null; driver: boolean; at: Vec3 } | null {
+    const target = { x: at.x, y: at.y + 1.1, z: at.z };
+    const sees = (eye: Vec3) => {
+      const dx = target.x - eye.x;
+      const dy = target.y - eye.y;
+      const dz = target.z - eye.z;
+      const l = Math.hypot(dx, dy, dz);
+      if (l < 0.5) return true;
+      return !this.physics.castRay(eye, { x: dx / l, y: dy / l, z: dz / l }, l - 0.3, { layers: Layer.World });
+    };
+    const dark = this.lightAt(at) < 0.35;
+    const r = range * (dark ? 0.6 : 1);
+    for (const ped of this.crowd.peds) {
+      if (ped.state === 'down' || distXZ(ped.pos, at) > r) continue;
+      if (sees({ x: ped.pos.x, y: ped.pos.y + 1.6, z: ped.pos.z })) return { ped: ped.id, driver: false, at: ped.pos };
+    }
+    for (const d of this.traffic.drivers) {
+      if (distXZ(d.car.pos, at) > r) continue;
+      if (sees({ x: d.car.pos.x, y: d.car.pos.y + 1.9, z: d.car.pos.z })) return { ped: null, driver: true, at: d.car.pos };
+    }
+    return null;
+  }
+
+  /** One hit per person per pass of a car. */
+  canHit(id: string): boolean {
+    const last = this.carHits.get(id) ?? -99;
+    if (this.time - last < 1) return false;
+    this.carHits.set(id, this.time);
+    return true;
+  }
+
+  runOver(car: Vehicle, dt: number): void {
+    runOver(this, car, dt);
+  }
+
+  /** The player hurt or killed someone; if they were police, that is a crime. */
+  hurtByPlayer(e: Enemy): void {
+    if (e.group !== 'police') return;
+    this.police.crime(e.state === 'dead' ? 'killOfficer' : 'assaultOfficer', e.pos);
+  }
+
+  /** The player's car ran into another one at `impact` m/s. */
+  carHitCar(car: Vehicle, otherId: string, impact: number): void {
+    const other = this.vehicles.get(otherId);
+    if (!other) return;
+    damageVehicle(other, (impact - 3) * (impact - 3) * 0.5 * CAR_MODELS[other.model].fragility);
+    other.sinceCrash = 0;
+    if (car.driver !== 'player') return;
+    if (other.livery === 'police') this.police.crime('assaultOfficer', other.pos);
+    // A hard knock and the other driver gets out and runs.
+    const traffic = this.traffic.drivers.find((d) => d.car === other);
+    if (traffic && impact > 7) {
+      other.driver = null;
+      other.role = 'parked';
+      other.speed = 0;
+      this.crowd.addBystander({ x: other.pos.x, y: other.pos.y, z: other.pos.z }, true);
+    }
+  }
+
+  /** Something rammed the player's car. */
+  hitPlayerCar(amount: number): void {
+    const car = this.playerCar();
+    if (!car) return;
+    damageVehicle(car, amount);
+    car.sinceCrash = 0;
+    this.events.emit({ type: 'crash', at: { ...car.pos }, speed: amount });
+  }
+
+  /** What F does here, for the HUD. */
+  vehiclePrompt(): string | null {
+    const car = this.playerCar();
+    if (car) return Math.abs(car.speed) < 3 ? 'Get out' : null;
+    if (!this.player.alive) return null;
+    const v = vehicleNear(this);
+    if (!v) return null;
+    const name = CAR_MODELS[v.model].name;
+    const kind = enterKind(v);
+    return kind === 'carjack' ? `Pull the driver out of the ${name}` : kind === 'steal' ? `Break into the ${name}` : `Get in the ${name}`;
+  }
+
+  /** Cars left far behind are towed; ones in the garage stay. */
+  private tidyCars(): void {
+    for (const v of [...this.vehicles.values()]) {
+      if (v.driver || !v.taken || v.role === 'police') continue;
+      if (distXZ(v.pos, this.player.pos) > 260 && !this.inZone('garage', v.pos)) this.removeVehicle(v.id);
+    }
   }
 
   start(): void {
@@ -207,6 +382,7 @@ export class Game implements MissionHost {
       stepDistance: 0,
       recoilPitch: 0,
       recoilYaw: 0,
+      vehicle: null,
     };
   }
 
@@ -220,11 +396,29 @@ export class Game implements MissionHost {
       e.prevPos = copy(e.pos);
       e.prevYaw = e.yaw;
     }
+    for (const v of this.vehicles.values()) {
+      if (v.driver) continue;
+      v.prevPos = copy(v.pos);
+      v.prevYaw = v.yaw;
+      v.sinceCrash += dt;
+      // A car left rolling coasts to a stop.
+      if (Math.abs(v.speed) > 0.05 && v.role !== 'police') v.speed *= Math.max(0, 1 - dt * 3);
+    }
     if (this.status === 'playing') this.clock.step(dt);
     if (this.status === 'playing') this.updatePlayer(dt, a);
     for (const e of this.enemies) updateEnemy(this, e, dt);
-    if (this.status === 'playing') this.crowd.update(dt, p.pos, { daylight: this.clock.daylight, rain: this.clock.weather.rain });
-    if (this.status === 'playing') this.mission.update();
+    if (this.status === 'playing') {
+      const underground = p.pos.y < UNDERGROUND_Y;
+      if (!underground) this.crowd.update(dt, p.pos, { daylight: this.clock.daylight, rain: this.clock.weather.rain });
+      this.traffic.update(dt);
+      this.police.update(dt);
+      if (Math.floor(this.time) !== Math.floor(this.time + dt)) {
+        this.tidyCars();
+        const crew = this.enemies.filter((e) => e.group === 'metro-crew');
+        if (crew.length && crew.every((e) => e.state === 'dead')) this.flags.add('metroCleared');
+      }
+    }
+    if (this.status === 'playing' && !this.roaming) this.mission.update();
     if (this.status === 'playing') for (const r of [...this.sides.values()]) r.update();
     this.refreshObjective();
     this.physics.step(dt);
@@ -244,6 +438,22 @@ export class Game implements MissionHost {
     p.sinceAttack += dt;
     p.recoilPitch = 0;
     p.recoilYaw = 0;
+
+    if (p.vehicle) {
+      updateDriving(this, dt, a);
+      this.updateHealing(dt, { ...a, healPressed: false });
+      this.updateNeeds(dt, { ...a, usePressed: false });
+      p.interactTarget = null;
+      p.interactKind = null;
+      return;
+    }
+    if (a.vehiclePressed && p.alive) {
+      const v = vehicleNear(this);
+      if (v) {
+        enterVehicle(this, v);
+        return;
+      }
+    }
 
     if (a.crouchPressed) {
       p.crouching = !p.crouching;
@@ -427,6 +637,11 @@ export class Game implements MissionHost {
     p.recoilPitch = w.recoilPitch * (0.8 + this.rand() * 0.4) * (p.crouching ? 0.75 : 1);
     p.recoilYaw = (this.rand() - 0.5) * 2 * w.recoilYaw;
     this.alertByNoise(muzzle, w.pellets > 1 ? 60 : 45);
+    this.traffic.scare(muzzle, 60);
+    // Shooting it out with a gang that is shooting back isn't what gets the police called;
+    // shooting on a quiet street is.
+    const gangFight = this.enemies.some((e) => e.group !== 'police' && e.state === 'combat' && distXZ(e.pos, muzzle) < 60);
+    if (!gangFight) this.police.crime('gunfire', muzzle);
   }
 
   playerMuzzle(): Vec3 {
@@ -446,7 +661,14 @@ export class Game implements MissionHost {
     const hit = this.physics.castRay(from, dir, w.range, { ignore: shooter });
     const to = hit ? hit.point : { x: from.x + dir.x * w.range, y: from.y + dir.y * w.range, z: from.z + dir.z * w.range };
     let hitChar = false;
-    if (hit?.owner && hit.owner !== shooter) {
+    const car = hit?.owner ? this.vehicles.get(hit.owner) : undefined;
+    if (car && hit) {
+      // Bodywork stops most of it; whoever is driving gets the rest.
+      const passed = shotThroughCar(car, w.damage);
+      if (passed > 0 && car.driver === 'player') hitChar = this.damageCharacter(PLAYER_ID, passed, from, hit.point, shooter);
+      if (shooter === PLAYER_ID && car.livery === 'police') this.police.crime('assaultOfficer', car.pos);
+      this.events.emit({ type: 'impact', at: hit.point, normal: hit.normal, surface: 'world' });
+    } else if (hit?.owner && hit.owner !== shooter) {
       const mult = falloff(hit.distance, w.falloffStart, w.range, w.falloffMin);
       hitChar = this.damageCharacter(hit.owner, w.damage * mult, from, hit.point, shooter);
       this.events.emit({ type: 'impact', at: hit.point, normal: hit.normal, surface: 'flesh' });
@@ -481,6 +703,7 @@ export class Game implements MissionHost {
     const { mult, head } = hitZoneMultiplier(at.y - e.pos.y, e.crouching);
     if (attacker === PLAYER_ID && head) this.stats.headshots++;
     damageEnemy(this, e, base * mult, from, head);
+    if (attacker === PLAYER_ID) this.hurtByPlayer(e);
     return true;
   }
 
@@ -521,6 +744,7 @@ export class Game implements MissionHost {
       // A knife from behind on someone who hasn't noticed is a takedown.
       const quiet = unaware && w.id === 'knife' ? 10 : unaware ? 2.2 : 1;
       damageEnemy(this, e, w.damage * quiet, p.pos, false);
+      this.hurtByPlayer(e);
       if (e.health > 0) e.stagger = Math.max(e.stagger, w.damage >= 40 ? 0.6 : 0.3);
       this.events.emit({ type: 'impact', at: { x: e.pos.x, y: e.pos.y + 1.3, z: e.pos.z }, normal: { x: -to.x, y: 0, z: -to.z }, surface: 'flesh' });
     }
@@ -677,6 +901,7 @@ export class Game implements MissionHost {
       if (it && this.shown(it)) consider('giver', it.id, it.pos, it.radius, 0);
     }
     for (const it of this.level.interactables) if (it.use === 'sleep' && this.shown(it)) consider('sleep', it.id, it.pos, it.radius, 0);
+    for (const it of this.level.interactables) if (it.use === 'travel' && this.shown(it)) consider('travel', it.id, it.pos, it.radius, 0);
     for (const s of this.level.stores) consider('store', s.id, s.pos, s.radius, 0);
     for (const l of this.level.loot) if (this.lootReady(l.id)) consider('loot', l.id, l.pos, l.radius, SEARCH_TIME);
     return best;
@@ -709,6 +934,7 @@ export class Game implements MissionHost {
       const job = this.jobsOnOffer().find((d) => d.giver === id);
       if (job) this.startJob(job);
     } else if (kind === 'sleep') this.sleep();
+    else if (kind === 'travel') this.travel(id);
     else if (kind === 'loot') this.search(id);
     else {
       const store = this.level.stores.find((s) => s.id === id)!;
@@ -790,7 +1016,8 @@ export class Game implements MissionHost {
 
   lightAt(pos: Vec3): number {
     // Fog and rain dull the daylight a little.
-    return lightLevel(this.level, this.flags, pos, this.clock.daylight * (1 - this.clock.weather.fog * 0.3));
+    const daylight = pos.y < UNDERGROUND_Y ? 0 : this.clock.daylight * (1 - this.clock.weather.fog * 0.3);
+    return lightLevel(this.level, this.flags, pos, daylight);
   }
 
   // ---- mission host -----------------------------------------------------
@@ -892,6 +1119,27 @@ export class Game implements MissionHost {
    * Sleeps on a bed until morning, or until 21:00 if it is already day. Heals, uses up some
    * food and water, and saves.
    */
+  /** Down to the metro or back up to the street: a short walk on the stairs, done as a cut. */
+  travel(id: string): void {
+    const it = this.interactable(id);
+    if (!it?.to) return;
+    if (this.enemies.some((e) => e.state === 'combat' && dist(e.pos, this.player.pos) < 15)) {
+      this.notice('Not with them this close.');
+      return;
+    }
+    const p = this.player;
+    const to = { ...it.to };
+    p.pos = to;
+    p.prevPos = { ...to };
+    p.yaw = p.prevYaw = p.aimYaw = it.toYaw ?? p.yaw;
+    p.velX = p.velY = p.velZ = 0;
+    this.physics.setCharacterPosition(PLAYER_ID, to);
+    const down = to.y < UNDERGROUND_Y;
+    // Kestrel keeps three men down there until they are dealt with.
+    if (down && !this.flags.has('metroCleared') && !this.enemies.some((e) => e.group === 'metro-crew')) this.runAction({ type: 'spawnGroup', group: 'metro-crew' });
+    this.events.emit({ type: 'travel', to: down ? 'metro' : 'street' });
+  }
+
   sleep(): boolean {
     if (this.enemies.some((e) => e.state === 'combat')) {
       this.notice("You can't sleep with them this close.");
@@ -940,6 +1188,7 @@ export class Game implements MissionHost {
 
   /** The main objective's marker, for the HUD and the map. */
   objectiveMarker(): Vec3 | null {
+    if (this.roaming) return null;
     return this.markerFor(this.mission);
   }
 
@@ -959,8 +1208,11 @@ export class Game implements MissionHost {
   }
 
   isInZone(zone: string): boolean {
+    return this.inZone(zone, this.player.pos);
+  }
+
+  inZone(zone: string, p: Vec3): boolean {
     const z = this.level.zones.find((x) => x.id === zone);
-    const p = this.player.pos;
     return !!z && p.x > z.x0 && p.x < z.x1 && p.z > z.z0 && p.z < z.z1;
   }
 
@@ -998,17 +1250,30 @@ export class Game implements MissionHost {
     this.events.emit({ type: 'missionComplete' });
   }
 
+  /** After the last mission: back on the street with the story done and the city open. */
+  freeRoam(): void {
+    if (this.status !== 'complete') return;
+    this.status = 'playing';
+    this.enterRoaming();
+  }
+
+  private enterRoaming(): void {
+    this.roaming = true;
+    this.objectiveChanged('Free roam. Side jobs, shops, cars and the metro are all open.', -1);
+  }
+
   // ---- saves ------------------------------------------------------------
 
   snapshot(pendingOnStart = false, stepIndex = this.mission.stepIndex): Snapshot {
     const p = this.player;
     return {
-      version: 2,
+      version: 3,
       savedAt: Date.now(),
       campaignId: this.campaign.id,
       mainIndex: this.mainIndex,
       missionId: this.mission.def.id,
       stepIndex,
+      ...(this.roaming ? { roaming: true } : {}),
       sides: Object.fromEntries([...this.sides].map(([id, r]) => [id, r.stepIndex])),
       sidesDone: [...this.sidesDone],
       pendingOnStart,
@@ -1037,12 +1302,15 @@ export class Game implements MissionHost {
       enemies: pendingOnStart
         ? []
         : this.enemies.map((e) => ({ id: e.id, pos: copy(e.pos), health: e.state === 'dead' ? 0 : e.health, alerted: e.state !== 'idle' })),
+      vehicles: [...this.vehicles.values()]
+        .filter((v) => v.role !== 'police' && this.inZone('garage', v.pos) && v.id !== this.player.vehicle)
+        .map((v) => ({ id: v.id, model: v.model, livery: v.livery, color: v.color, pos: copy(v.pos), yaw: v.yaw, health: v.health })),
     };
   }
 
   /** True when no enemy is fighting, so a manual save can keep the exact position. */
   canSaveHere(): boolean {
-    return this.status === 'playing' && !this.enemies.some((e) => e.state === 'combat');
+    return this.status === 'playing' && !this.enemies.some((e) => e.state === 'combat') && !this.player.vehicle && this.police.level === 0;
   }
 
   restore(s: Snapshot): void {
@@ -1050,6 +1318,17 @@ export class Game implements MissionHost {
     if (s.campaignId !== this.campaign.id || def?.id !== s.missionId) throw new Error(`Save is for ${s.campaignId} / ${s.missionId}`);
     for (const e of this.enemies) this.physics.removeCharacter(e.id);
     this.enemies = [];
+    if (this.player.vehicle) {
+      const v = this.vehicles.get(this.player.vehicle);
+      if (v) v.driver = null;
+      this.player.vehicle = null;
+      this.physics.addCharacter(PLAYER_ID, this.player.pos, PLAYER_RADIUS, PLAYER_HALF_HEIGHT);
+    }
+    this.police.reset();
+    for (const d of [...this.traffic.drivers]) this.removeVehicle(d.car.id);
+    this.traffic.drivers = [];
+    for (const id of [...this.vehicles.keys()]) this.removeVehicle(id);
+    this.spawnLevelCars(s.vehicles);
     this.flags = new Set(s.flags);
     this.taken = new Set(s.taken);
     this.searched = new Map(Object.entries(s.searched ?? {}));
@@ -1116,7 +1395,9 @@ export class Game implements MissionHost {
       for (const a of r.step!.onStart) if (a.type === 'spawnGroup') this.runAction(a);
       this.sides.set(id, r);
     }
-    this.mission.resume(s.stepIndex, s.pendingOnStart);
+    this.roaming = false;
+    if (s.roaming) this.enterRoaming();
+    else this.mission.resume(s.stepIndex, s.pendingOnStart);
     if (this.flags.has('lightsRestored')) this.events.emit({ type: 'lights', restored: true });
     this.events.flush();
   }

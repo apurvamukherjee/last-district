@@ -228,7 +228,7 @@ describe('Chapter 1 saves', () => {
     g.mission.resume(2, true);
     expect(g.enemies.filter((e) => e.group === 'depot').length).toBe(3);
     const snap = g.snapshot();
-    expect(snap.version).toBe(2);
+    expect(snap.version).toBe(3);
     expect(snap.sides).toEqual({ 'dead-air': 1 });
     expect(snap.sidesDone).toEqual(['cold-supper']);
 
@@ -257,7 +257,7 @@ describe('Chapter 1 saves', () => {
     const v1 = { ...rest, version: 1, missionId: 'first-night', stepIndex: 2, pendingOnStart: true, flags: ['did:ate'] };
 
     const migrated = migrateSnapshot(v1) as Snapshot;
-    expect(migrated.version).toBe(2);
+    expect(migrated.version).toBe(3);
     expect(migrated.missionId).toBe('suds-o-mat');
     expect(migrated.stepIndex).toBe(1);
     expect(migrated.flags).toContain('halTrusts');

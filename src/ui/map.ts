@@ -1,5 +1,6 @@
 import { AVENUES, STREETS, type BlockBox } from '../content/district';
 import { SHOPS } from '../content/items';
+import { METRO, UNDERGROUND_Y } from '../content/metro';
 import type { GameWorld } from '../sim/world';
 
 /**
@@ -29,6 +30,11 @@ export interface MapView {
   /** Where side jobs under way point, and people offering a job. */
   jobs: MapPoint[];
   offers: MapPoint[];
+  /** Road route to follow, from the player on. */
+  route: MapPoint[] | null;
+  waypoint: MapPoint | null;
+  /** Where the police are searching, while they have lost sight of the player. */
+  search: { x: number; z: number; r: number } | null;
 }
 
 export class StreetMap {
@@ -48,8 +54,13 @@ export class StreetMap {
     this.pins = [
       ...world.level.stores.map((s) => ({ x: s.pos.x, z: s.pos.z, label: SHOPS[s.shop]?.name ?? s.shop, kind: 'shop' as const })),
       ...world.level.zones
-        .filter((z) => z.id === 'metro-plaza')
-        .map((z) => ({ x: (z.x0 + z.x1) / 2, z: (z.z0 + z.z1) / 2, label: 'Kettle Row metro (closed)', kind: 'metro' as const })),
+        .filter((z) => z.id === 'metro-plaza' || z.id === 'metro-plaza-h')
+        .map((z) => ({
+          x: (z.x0 + z.x1) / 2,
+          z: (z.z0 + z.z1) / 2,
+          label: z.id === 'metro-plaza' ? 'Mercer St station' : 'Halvorsen station',
+          kind: 'metro' as const,
+        })),
     ];
     this.base = document.createElement('canvas');
     this.base.width = Math.ceil((b.x1 - b.x0) * PX);
@@ -76,7 +87,29 @@ export class StreetMap {
       const a = this.toBase(bd.x1, bd.z1);
       ctx.strokeRect(a.u + 0.5, a.v + 0.5, (bd.x1 - bd.x0) * PX - 1, (bd.z1 - bd.z0) * PX - 1);
     }
-    for (const w of world.level.walls) rect(w, '#7a3a2a');
+    // The metro runs under the streets: shown as a dashed line between its stations, not its walls.
+    for (const w of world.level.walls) if (w.y0 >= UNDERGROUND_Y) rect(w, '#7a3a2a');
+    const a = this.toBase(METRO.tracks[0] + 3.5, METRO.trackZ[0]);
+    const b2 = this.toBase(METRO.tracks[0] + 3.5, METRO.trackZ[1]);
+    ctx.strokeStyle = 'rgba(143,182,216,0.55)';
+    ctx.lineWidth = 3;
+    ctx.setLineDash([8, 6]);
+    ctx.beginPath();
+    ctx.moveTo(a.u, a.v);
+    ctx.lineTo(b2.u, b2.v);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+
+  private full: { ox: number; oy: number; s: number; vx1: number; vz1: number } | null = null;
+
+  /** World point under a pixel of the full map as last drawn, in canvas pixels. */
+  fromFull(px: number, py: number): MapPoint | null {
+    const f = this.full;
+    if (!f) return null;
+    const x = f.vx1 - (px - f.ox) / f.s;
+    const z = f.vz1 - (py - f.oy) / f.s;
+    return x < this.x0 || x > this.x1 || z < this.z0 || z > this.z1 ? null : { x, z };
   }
 
   /** Pixel on the base canvas for a world point. */
@@ -121,6 +154,7 @@ export class StreetMap {
       ctx.fillText(av.name.toUpperCase(), 0, 0);
       ctx.restore();
     }
+    drawOverlay(ctx, v, at, s, 1);
     for (const pin of this.pins) {
       const p = at(pin);
       if (Math.hypot(p.x - W / 2, p.y - H / 2) > r - 6) continue;
@@ -150,6 +184,14 @@ export class StreetMap {
       if (d > r - 9) p = { x: W / 2 + (dx / d) * (r - 9), y: H / 2 + (dy / d) * (r - 9) };
       drawPin(ctx, p.x, p.y, 'objective', 1);
     }
+    if (v.waypoint) {
+      let p = at(v.waypoint);
+      const dx = p.x - W / 2;
+      const dy = p.y - H / 2;
+      const d = Math.hypot(dx, dy);
+      if (d > r - 14) p = { x: W / 2 + (dx / d) * (r - 14), y: H / 2 + (dy / d) * (r - 14) + 6 };
+      drawWaypoint(ctx, p.x, p.y, 1);
+    }
     drawPlayer(ctx, W / 2, H / 2, v.yaw, 1);
     ctx.restore();
     ctx.strokeStyle = 'rgba(242,178,92,0.45)';
@@ -177,6 +219,7 @@ export class StreetMap {
     const ox = (W - (vx1 - vx0) * s) / 2;
     const oy = (H - (vz1 - vz0) * s) / 2;
     const at = (p: MapPoint) => ({ x: ox + (vx1 - p.x) * s, y: oy + (vz1 - p.z) * s });
+    this.full = { ox, oy, s, vx1, vz1 };
     ctx.clearRect(0, 0, W, H);
     ctx.imageSmoothingEnabled = true;
     ctx.drawImage(this.base, (this.x1 - vx1) * PX, (this.z1 - vz1) * PX, (vx1 - vx0) * PX, (vz1 - vz0) * PX, ox, oy, (vx1 - vx0) * s, (vz1 - vz0) * s);
@@ -200,6 +243,11 @@ export class StreetMap {
         ctx.fillText(av.name.toUpperCase(), 0, 0);
         ctx.restore();
       }
+    }
+    drawOverlay(ctx, v, at, s, 1.6 * u);
+    if (v.waypoint) {
+      const p = at(v.waypoint);
+      drawWaypoint(ctx, p.x, p.y, 1.6 * u);
     }
     ctx.font = `500 ${Math.round(12 * u)}px ui-monospace, Menlo, monospace`;
     ctx.textAlign = 'left';
@@ -231,6 +279,57 @@ export class StreetMap {
     const p = at(v.player);
     drawPlayer(ctx, p.x, p.y, v.yaw, 1.6 * u);
   }
+}
+
+/** The GPS line and the police search circle, under the pins. */
+function drawOverlay(
+  ctx: CanvasRenderingContext2D,
+  v: MapView,
+  at: (p: MapPoint) => { x: number; y: number },
+  s: number,
+  k: number,
+): void {
+  if (v.search) {
+    const c = at(v.search);
+    ctx.fillStyle = 'rgba(80,120,230,0.16)';
+    ctx.strokeStyle = 'rgba(120,160,255,0.7)';
+    ctx.lineWidth = 1.5 * k;
+    ctx.setLineDash([5 * k, 4 * k]);
+    ctx.beginPath();
+    ctx.arc(c.x, c.y, v.search.r * s, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+  if (v.route && v.route.length > 1) {
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    for (const [w, col] of [[7, 'rgba(0,0,0,0.55)'], [4, '#c08ae8']] as const) {
+      ctx.strokeStyle = col;
+      ctx.lineWidth = w * k;
+      ctx.beginPath();
+      const first = at(v.player);
+      ctx.moveTo(first.x, first.y);
+      for (const p of v.route) {
+        const q = at(p);
+        ctx.lineTo(q.x, q.y);
+      }
+      ctx.stroke();
+    }
+  }
+}
+
+function drawWaypoint(ctx: CanvasRenderingContext2D, x: number, y: number, k: number): void {
+  ctx.fillStyle = '#c08ae8';
+  ctx.strokeStyle = '#1a1420';
+  ctx.lineWidth = 1.5 * k;
+  ctx.beginPath();
+  ctx.moveTo(x, y);
+  ctx.lineTo(x - 6 * k, y - 12 * k);
+  ctx.arc(x, y - 13 * k, 6 * k, Math.PI * 0.85, Math.PI * 0.15);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
 }
 
 function shade(a: string, b: string, t: number): string {

@@ -1,5 +1,6 @@
 import { render, h } from 'preact';
 import type { GameEvent } from './core/events';
+import type { Vec3 } from './core/math';
 import { FixedStepLoop, STEP } from './core/loop';
 import { CHAPTER_1 } from './content/chapter1';
 import { getDistrictWorld } from './sim/world';
@@ -14,7 +15,9 @@ import { IdbSaveStore, MemorySaveStore, type SaveStore } from './save/SaveStore'
 import { Game, PLAYER_ID } from './sim/game';
 import type { Snapshot } from './sim/types';
 import { App, type UiActions } from './ui/App';
-import { StreetMap, type MapView } from './ui/map';
+import { StreetMap, type MapPoint, type MapView } from './ui/map';
+import { CAR_MODELS } from './sim/vehicles';
+import { UNDERGROUND_Y } from './content/metro';
 import { buildDistrict } from './content/district';
 import {
   bag,
@@ -227,10 +230,35 @@ function refreshBag(message = ''): void {
 }
 
 let streetMap: StreetMap | null = null;
+/** Set by clicking the full map; cleared on arrival or by clicking near it again. */
+let waypoint: MapPoint | null = null;
+let gps: { route: MapPoint[]; at: number; key: string } | null = null;
+
+/**
+ * Road route to the waypoint, or to the objective when it is a drive away. Worked out again
+ * twice a second at most; underground there is none.
+ */
+function gpsRoute(g: Game): MapPoint[] | null {
+  const p = g.player.pos;
+  if (waypoint && Math.hypot(waypoint.x - p.x, waypoint.z - p.z) < 14) waypoint = null;
+  if (p.y < UNDERGROUND_Y) return null;
+  const m = g.objectiveMarker();
+  const goal = waypoint ?? (m && m.y > UNDERGROUND_Y && Math.hypot(m.x - p.x, m.z - p.z) > 70 ? { x: m.x, z: m.z } : null);
+  if (!goal) {
+    gps = null;
+    return null;
+  }
+  const key = `${goal.x.toFixed(0)},${goal.z.toFixed(0)}`;
+  if (!gps || gps.key !== key || g.time - gps.at > 0.5) gps = { route: g.roads.route(p, goal), at: g.time, key };
+  return gps.route;
+}
 
 function mapView(g: Game): MapView {
   const m = g.objectiveMarker();
   return {
+    route: gpsRoute(g),
+    waypoint,
+    search: g.police.searchArea(),
     player: g.player.pos,
     yaw: g.player.aimYaw,
     objective: m ? { x: m.x, z: m.z } : null,
@@ -325,8 +353,22 @@ const actions: UiActions = {
     const r = game.sell(bagShop, id);
     refreshBag(r.ok ? `Sold ${item(id).name}.` : TRADE_REASON[r.reason]);
   },
+  freeRoam() {
+    if (!game || screen.value !== 'complete') return;
+    game.freeRoam();
+    play();
+  },
   closeMap() {
     if (screen.value === 'map') play();
+  },
+  mapClick(canvas: HTMLCanvasElement, clientX: number, clientY: number) {
+    if (!streetMap) return;
+    const r = canvas.getBoundingClientRect();
+    const pt = streetMap.fromFull(((clientX - r.left) / r.width) * canvas.width, ((clientY - r.top) / r.height) * canvas.height);
+    if (!pt) return;
+    if (waypoint && Math.hypot(waypoint.x - pt.x, waypoint.z - pt.z) < 15) waypoint = null;
+    else waypoint = pt;
+    gps = null;
   },
   drawMap(canvas: HTMLCanvasElement, full: boolean) {
     if (!game) return;
@@ -387,9 +429,23 @@ function frame(now: number): void {
   } else if (screen.value === 'paused' && input.pollPadResume()) {
     actions.resume();
   }
+  view.setRoute(gpsRoute(game), !!game.player.vehicle);
   view.render(alpha, dt);
   const p = game.player;
   audio.setListener(view.camera.position, p.aimYaw);
+  {
+    const car = game.playerCar();
+    let siren: { at: Vec3; d: number } | null = null;
+    for (const v of game.vehicles.values()) {
+      if (!v.siren) continue;
+      const d = Math.hypot(v.pos.x - view.camera.position.x, v.pos.z - view.camera.position.z);
+      if (!siren || d < siren.d) siren = { at: v.pos, d };
+    }
+    audio.cars(
+      car ? { speed: car.speed, throttle: running ? input.lastThrottle : 0, health: car.health } : null,
+      siren && running ? { at: siren.at, t: game.time } : null,
+    );
+  }
 
   if (++hudTick % 2 === 0) updateHud(game);
   frames++;
@@ -439,6 +495,7 @@ function updateHud(g: Game): void {
     }
     marker = { x, y, dist: Math.hypot(m.x - p.pos.x, m.z - p.pos.z), onScreen };
   }
+  const car = g.playerCar();
   const moving = p.speed > 0.5;
   const spreadDeg = w && w.kind === 'gun' ? (p.aiming ? w.spreadAim : w.spreadHip) + (moving ? w.spreadMoving : 0) + p.bloom : 0;
   hud.value = {
@@ -468,6 +525,12 @@ function updateHud(g: Game): void {
     thirst: p.thirst,
     bleeding: p.bleeding,
     cash: p.cash,
+    carPrompt: g.vehiclePrompt(),
+    car: car
+      ? { kmh: Math.round(Math.abs(car.speed) * 3.6), health: car.health, tyres: !!car.tyresBlown, name: CAR_MODELS[car.model].name }
+      : null,
+    wanted: g.police.level,
+    searching: !!g.police.searchArea(),
   };
 }
 
