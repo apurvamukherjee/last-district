@@ -99,8 +99,10 @@ export class View {
     const tinted = lit.rgb.mul(mix(vec3(0.94, 0.98, 1.06), vec3(1.05, 1.0, 0.92), smoothstep(float(0.1), float(0.8), l)));
     const desat = mix(vec3(l), tinted, float(0.95));
     // Per-pixel grain: seed from the pixel's own coordinates and the frame time.
-    const seed = screenCoordinate.x.add(screenCoordinate.y.mul(8192)).add(time.mul(60).floor().mul(91711));
-    const grain = hash(seed).sub(0.5).mul(0.012);
+    // Kept small so float precision never drops the x term; the frame shifts the pattern instead.
+    const pixel = hash(screenCoordinate.x.add(screenCoordinate.y.mul(4099)));
+    const frameShift = hash(time.mul(60).floor().mod(997));
+    const grain = pixel.add(frameShift).fract().sub(0.5).mul(0.012);
     const graded = vec4(desat.mul(mix(float(0.62), float(1), vignette)).add(grain), 1);
     const edge = smoothstep(float(0.25), float(0.75), d).mul(this.hurt);
     this.pipeline.outputNode = mix(graded, vec4(0.45, 0.02, 0.02, 1), edge.mul(0.6));

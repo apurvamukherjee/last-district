@@ -144,7 +144,10 @@ function hairGeometry(style: 'short' | 'bun' | 'buzz'): THREE.BufferGeometry {
     // Hairline: around y 0.38 at the front, down to -0.45 at the back, above the ears at the sides.
     const front = Math.max(0, v.z);
     const side = Math.abs(v.x);
-    const line = 0.38 * front - 0.5 * Math.max(0, -v.z) + (side > 0.75 ? 0.25 : 0) * (1 - Math.max(0, -v.z));
+    // A natural hairline: higher at the temples than the middle, with a little unevenness.
+    const temples = front * Math.max(0, side - 0.15) * 0.35;
+    const jag = Math.sin(v.x * 23) * 0.03 + Math.sin(v.z * 17 + 1) * 0.02;
+    const line = 0.4 * front + temples + jag - 0.5 * Math.max(0, -v.z) + (side > 0.75 ? 0.25 : 0) * (1 - Math.max(0, -v.z));
     const k = v.y > line ? lift : 0.9;
     // Some volume on top.
     const top = style === 'short' && v.y > 0.5 ? 1 + (v.y - 0.5) * 0.12 : 1;
@@ -236,9 +239,10 @@ export class CharacterVisual {
     // Eyes: whites, irises and lids.
     for (const sx of [-1, 1]) {
       const ex = sx * 0.032;
-      hd.add('eyeWhite', new THREE.SphereGeometry(0.0125, 14, 10), ex, hy + 0.012, 0.086);
-      hd.add('iris', new THREE.SphereGeometry(0.0072, 12, 8), ex, hy + 0.012, 0.0965);
-      hd.add('skin', new THREE.SphereGeometry(0.0138, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.42), ex, hy + 0.013, 0.086, 0.35, 0, 0);
+      hd.add('eyeWhite', new THREE.SphereGeometry(0.0125, 14, 10), ex, hy + 0.012, 0.088, 0, 0, 0, 1, 0.8, 1);
+      hd.add('iris', new THREE.SphereGeometry(0.0058, 12, 8), ex, hy + 0.0115, 0.0985);
+      // Upper lid: a thin crease just above the eye, not covering it.
+      hd.add('skin', capsule(0.003, 0.02, 6), ex, hy + 0.0225, 0.097, 0, 0, Math.PI / 2);
       // Brows.
       hd.add('hair', capsule(0.0045, 0.03, 6), ex + sx * 0.002, hy + 0.033, 0.1, 0, 0, Math.PI / 2 + sx * 0.12, 1, 1, 0.6);
     }
@@ -518,9 +522,9 @@ export class CharacterMaterials {
       hat: this.cloth(o.hat ?? o.hair, o.hatStyle === 'beanie' ? 'knit' : 'canvas', 0.3),
       hair: this.get(`hair:${o.hair}`, () => {
         const { map, normal } = hairTextures();
-        return new THREE.MeshPhysicalMaterial({ color: o.hair, map, roughness: 0.7, normalMap: normal, normalScale: new THREE.Vector2(1.2, 1.2), sheen: 0.5, sheenRoughness: 0.4, sheenColor: new THREE.Color(o.hair).lerp(new THREE.Color('#ffffff'), 0.2), clearcoat: 0.12, clearcoatRoughness: 0.5 });
+        return new THREE.MeshPhysicalMaterial({ color: o.hair, map, roughness: 0.7, normalMap: normal, normalScale: new THREE.Vector2(1.2, 1.2), sheen: 0.25, sheenRoughness: 0.5, sheenColor: new THREE.Color(o.hair).lerp(new THREE.Color('#ffffff'), 0.1), clearcoat: 0.08, clearcoatRoughness: 0.5 });
       }),
-      eyeWhite: this.get('eyeWhite', () => new THREE.MeshPhysicalMaterial({ color: '#d8d2c8', roughness: 0.15, clearcoat: 1, clearcoatRoughness: 0.05 })),
+      eyeWhite: this.get('eyeWhite', () => new THREE.MeshPhysicalMaterial({ color: '#efe8dc', roughness: 0.15, clearcoat: 1, clearcoatRoughness: 0.05 })),
       iris: this.get('iris', () => new THREE.MeshPhysicalMaterial({ color: '#1e140e', roughness: 0.1, clearcoat: 1, clearcoatRoughness: 0.02 })),
       lips: this.get(`lips:${o.skin}`, () => new THREE.MeshPhysicalMaterial({ color: lips, roughness: 0.4, clearcoat: 0.5 })),
       sole: this.get('sole', () => new THREE.MeshStandardMaterial({ color: '#141210', roughness: 0.85 })),
