@@ -241,8 +241,8 @@ export class CharacterVisual {
     // Eyes: whites, irises and lids.
     for (const sx of [-1, 1]) {
       const ex = sx * 0.032;
-      hd.add('eyeWhite', new THREE.SphereGeometry(0.0125, 14, 10), ex, hy + 0.012, 0.088, 0, 0, 0, 1, 0.8, 1);
-      hd.add('iris', new THREE.SphereGeometry(0.0058, 12, 8), ex, hy + 0.0115, 0.0985);
+      hd.add('eyeWhite', new THREE.SphereGeometry(0.0112, 14, 10), ex, hy + 0.012, 0.086, 0, 0, 0, 1, 0.62, 1);
+      hd.add('iris', new THREE.SphereGeometry(0.0062, 12, 8), ex, hy + 0.0118, 0.0952, 0, 0, 0, 1, 1, 0.6);
       // Upper lid: a thin crease just above the eye, not covering it.
       hd.add('skin', capsule(0.003, 0.02, 6), ex, hy + 0.0225, 0.097, 0, 0, Math.PI / 2);
       // Brows.
@@ -526,7 +526,7 @@ export class CharacterMaterials {
         const { map, normal } = hairTextures();
         return new THREE.MeshPhysicalMaterial({ color: o.hair, map, roughness: 0.7, normalMap: normal, normalScale: new THREE.Vector2(1.2, 1.2), sheen: 0.25, sheenRoughness: 0.5, sheenColor: new THREE.Color(o.hair).lerp(new THREE.Color('#ffffff'), 0.1), clearcoat: 0.08, clearcoatRoughness: 0.5 });
       }),
-      eyeWhite: this.get('eyeWhite', () => new THREE.MeshPhysicalMaterial({ color: '#efe8dc', roughness: 0.15, clearcoat: 1, clearcoatRoughness: 0.05 })),
+      eyeWhite: this.get('eyeWhite', () => new THREE.MeshPhysicalMaterial({ color: '#cdc4b6', roughness: 0.15, clearcoat: 1, clearcoatRoughness: 0.05 })),
       iris: this.get('iris', () => new THREE.MeshPhysicalMaterial({ color: '#1e140e', roughness: 0.1, clearcoat: 1, clearcoatRoughness: 0.02 })),
       lips: this.get(`lips:${o.skin}`, () => new THREE.MeshPhysicalMaterial({ color: lips, roughness: 0.4, clearcoat: 0.5 })),
       sole: this.get('sole', () => new THREE.MeshStandardMaterial({ color: '#141210', roughness: 0.85 })),
