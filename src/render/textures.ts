@@ -786,6 +786,48 @@ export function skyTexture(): THREE.Texture {
   return t;
 }
 
+/**
+ * Overcast winter day: low grey cloud, brighter toward the horizon, with the far city in haze.
+ * Same layout as the night sky so the two can be blended.
+ */
+export function daySkyTexture(): THREE.Texture {
+  const [c, ctx] = canvas(2048, 1024);
+  const rand = mulberry32(57);
+  const g = ctx.createLinearGradient(0, 0, 0, 1024);
+  g.addColorStop(0, '#5d6670');
+  g.addColorStop(0.3, '#8a929a');
+  g.addColorStop(0.48, '#b4b8b8');
+  g.addColorStop(0.5, '#a6a8a4');
+  g.addColorStop(0.53, '#4a4c4c');
+  g.addColorStop(1, '#2c2d2c');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 2048, 1024);
+  for (let i = 0; i < 320; i++) {
+    const x = rand() * 2048;
+    const y = 60 + rand() * 420;
+    const r = 40 + rand() * 180;
+    const cg = ctx.createRadialGradient(x, y, 0, x, y, r);
+    const dark = rand() < 0.5;
+    cg.addColorStop(0, dark ? 'rgba(60,66,74,0.16)' : 'rgba(210,214,216,0.14)');
+    cg.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = cg;
+    ctx.beginPath();
+    ctx.ellipse(x, y, r * 2, r * 0.55, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  let x = 0;
+  while (x < 2048) {
+    const w = 20 + rand() * 60;
+    const h = 20 + rand() * 70;
+    ctx.fillStyle = `rgba(92,98,104,${0.55 + rand() * 0.3})`;
+    ctx.fillRect(x, 512 - h, w, h + 6);
+    x += w + rand() * 6;
+  }
+  const t = toTexture(c, false);
+  t.mapping = THREE.EquirectangularReflectionMapping;
+  return t;
+}
+
 /** Neon or painted sign text on a transparent canvas. */
 export function signTexture(text: string, color: string): { tex: THREE.Texture; aspect: number } {
   const [c, ctx] = canvas(1024, 192);

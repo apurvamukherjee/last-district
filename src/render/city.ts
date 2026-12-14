@@ -6,6 +6,7 @@ import { lampOn } from '../sim/lighting';
 import type { GameWorld } from '../sim/world';
 import { MeshBatcher, placed, worldBox } from './geometry';
 import { drawMasonry } from './textures';
+import { peekShared } from './shared';
 import { asphaltMaterial, buildStreet, LAMP_CANDELA, type Glow, type Puddle, type Shelter, type StreetVisual } from './world';
 
 /** Streets nearer than this (metres from the camera to the street's footprint) are built in full. */
@@ -48,6 +49,7 @@ export class City {
   private signLights: THREE.PointLight[] = [];
   private areaLights: THREE.PointLight[] = [];
   private restoredLevel = new Map<THREE.MeshStandardMaterial, number>();
+  private farMat: THREE.MeshStandardMaterial;
 
   constructor(
     readonly world: GameWorld,
@@ -60,7 +62,7 @@ export class City {
     ground.receiveShadow = true;
     this.root.add(ground);
 
-    const farMat = farFacadeMaterial();
+    const farMat = (this.farMat = farFacadeMaterial());
     this.slots = world.segments.map((seg, index) => {
       const local = { x0: -seg.level.span / 2, x1: seg.level.span / 2, z0: -30, z1: 30 };
       const rect = rectToWorld(seg.at, local);
@@ -165,6 +167,10 @@ export class City {
 
   /** Lamp flicker and power, and handing the real lights to the nearest sources. Once per frame. */
   update(cam: THREE.Vector3, time: number, flags: ReadonlySet<string>, dt: number, daylight = 0): void {
+    // By day fewer rooms are lit and the lit ones barely show against the daylight.
+    this.farMat.emissiveIntensity = 0.55 * (1 - 0.85 * daylight);
+    const rooms = peekShared<THREE.MeshStandardMaterial>('window:room-lit');
+    if (rooms) rooms.emissiveIntensity = 1.6 * (1 - 0.8 * daylight);
     const lamps = [];
     for (const s of this.slots) {
       const v = s.visual;

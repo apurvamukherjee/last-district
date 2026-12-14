@@ -21,3 +21,8 @@ export function shared<T extends THREE.Material | THREE.Texture>(key: string, ma
 export function isShared(v: unknown): boolean {
   return members.has(v);
 }
+
+/** A shared thing if something has made it already. */
+export function peekShared<T extends THREE.Material | THREE.Texture>(key: string): T | undefined {
+  return cache.get(key) as T | undefined;
+}

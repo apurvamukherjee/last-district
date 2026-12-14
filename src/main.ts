@@ -300,6 +300,8 @@ function updateHud(g: Game): void {
     marker,
     lowHealth: p.health < 25,
     combat: g.enemies.some((e) => e.state === 'combat'),
+    clock: g.clock.label,
+    weather: g.clock.weather.kind === 'clear' ? 'dry' : g.clock.weather.kind,
   };
 }
 

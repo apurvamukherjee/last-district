@@ -35,6 +35,8 @@ export class Rain {
   private dripCarry = 0;
   private splashCarry = 0;
   private density = 1;
+  /** 0..1 from the weather; multiplies the quality density. */
+  private weather = 1;
 
   private tmp = new THREE.Matrix4();
   private tmpQ = new THREE.Quaternion().setFromEuler(new THREE.Euler(-Math.PI / 2, 0, 0));
@@ -79,6 +81,10 @@ export class Rain {
     this.density = d;
   }
 
+  setWeather(amount: number): void {
+    this.weather = amount;
+  }
+
   update(dt: number, camera: THREE.Camera): void {
     this.time += dt;
     const cam = camera.position;
@@ -102,7 +108,7 @@ export class Rain {
     const ax = vx * inv;
     const ay = -fall * inv;
     const az = vz * inv;
-    const shown = Math.floor(this.count * this.density);
+    const shown = Math.floor(this.count * this.density * this.weather);
     const b = this.streaks;
     b.begin(cam);
     for (let i = 0; i < shown; i++) {
@@ -138,7 +144,7 @@ export class Rain {
 
   /** Spawns drops landing near the camera: crowns on hard ground, rings in puddles. */
   private updateSplashes(dt: number, cam: THREE.Vector3): void {
-    this.splashCarry += dt * 900 * this.density;
+    this.splashCarry += dt * 900 * this.density * this.weather;
     while (this.splashCarry >= 1) {
       this.splashCarry -= 1;
       const a = Math.random() * Math.PI * 2;

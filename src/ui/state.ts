@@ -49,6 +49,9 @@ export interface HudState {
   marker: { x: number; y: number; dist: number; onScreen: boolean } | null;
   lowHealth: boolean;
   combat: boolean;
+  /** "21:07" and the weather in a word. */
+  clock: string;
+  weather: string;
 }
 
 export interface Line {

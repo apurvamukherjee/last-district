@@ -22,6 +22,7 @@ import { lightLevel } from './lighting';
 import { MissionRunner, type MissionHost } from './mission';
 import { NavGraph } from './nav';
 import type { GameWorld } from './world';
+import { WorldClock } from './clock';
 import {
   JUMP_COST,
   MAX_HEALTH,
@@ -87,6 +88,7 @@ export class Game implements MissionHost {
   private onCheckpoint?: (s: Snapshot) => void;
 
   readonly level: LevelDef;
+  readonly clock: WorldClock;
 
   constructor(
     readonly world: GameWorld,
@@ -95,6 +97,7 @@ export class Game implements MissionHost {
     opts: GameOptions = {},
   ) {
     this.rand = mulberry32(opts.seed ?? 1994);
+    this.clock = new WorldClock(opts.seed ?? 1994);
     this.difficulty = opts.difficulty ?? 1;
     this.onCheckpoint = opts.onCheckpoint;
     this.level = world.level;
@@ -165,6 +168,7 @@ export class Game implements MissionHost {
       e.prevPos = copy(e.pos);
       e.prevYaw = e.yaw;
     }
+    if (this.status === 'playing') this.clock.step(dt);
     if (this.status === 'playing') this.updatePlayer(dt, a);
     for (const e of this.enemies) updateEnemy(this, e, dt);
     if (this.status === 'playing') this.mission.update();
@@ -501,7 +505,8 @@ export class Game implements MissionHost {
   }
 
   lightAt(pos: Vec3): number {
-    return lightLevel(this.level, this.flags, pos);
+    // Fog and rain dull the daylight a little.
+    return lightLevel(this.level, this.flags, pos, this.clock.daylight * (1 - this.clock.weather.fog * 0.3));
   }
 
   // ---- mission host -----------------------------------------------------
@@ -578,6 +583,7 @@ export class Game implements MissionHost {
       pendingOnStart,
       flags: [...this.flags],
       time: this.time,
+      clock: this.clock.snapshot(),
       taken: [...this.taken],
       stats: { ...this.stats },
       player: {
@@ -610,6 +616,7 @@ export class Game implements MissionHost {
     this.taken = new Set(s.taken);
     this.stats = { ...s.stats };
     this.time = s.time;
+    if (s.clock) this.clock.restore(s.clock);
     this.status = 'playing';
     const p = this.freshPlayer();
     Object.assign(p, {

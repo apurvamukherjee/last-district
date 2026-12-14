@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu';
-import { pass, screenUV, smoothstep, float, uniform, mix, vec3, vec4, luminance, hash, time, screenCoordinate } from 'three/tsl';
+import { pass, screenUV, smoothstep, float, uniform, mix, vec3, vec4, luminance, hash, time, screenCoordinate, texture, equirectUV } from 'three/tsl';
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import { angleDelta, dirFromYawPitch, lerpV, type Vec3 } from '../core/math';
 import type { GameEvent } from '../core/events';
@@ -9,11 +9,20 @@ import { CharacterMaterials, CharacterVisual, OUTFITS, type CharacterPose } from
 import { Effects } from './effects';
 import { Rain } from './rain';
 import { WetReflections } from './reflections';
-import { skyTexture } from './textures';
+import { daySkyTexture, skyTexture } from './textures';
 import { City } from './city';
 import { buildDistrict } from '../content/district';
 
 export type Quality = 'low' | 'medium' | 'high';
+
+const NIGHT_HEMI_SKY = new THREE.Color('#5d74a6');
+const DAY_HEMI_SKY = new THREE.Color('#b8c2cc');
+const NIGHT_HEMI_GROUND = new THREE.Color('#2a1f16');
+const DAY_HEMI_GROUND = new THREE.Color('#4a463e');
+const MOON = new THREE.Color('#8aa3d6');
+const SUN = new THREE.Color('#f2e6d0');
+const NIGHT_FOG = new THREE.Color('#131926');
+const DAY_FOG = new THREE.Color('#9aa0a6');
 
 const ARM = 2.7;
 const ARM_AIM = 1.45;
@@ -38,6 +47,11 @@ export class View {
   private effects = new Effects();
   private rain = new Rain();
   private moon = new THREE.DirectionalLight('#8aa3d6', 1.1);
+  private hemi = new THREE.HemisphereLight('#5d74a6', '#2a1f16', 1.15);
+  private nightSky!: THREE.Texture;
+  private daySky!: THREE.Texture;
+  private dayU = uniform(0);
+  private skyIsDay = false;
   private reflections!: WetReflections;
   /** Soft fill that follows the player so the character never disappears into the dark. */
   private fill = new THREE.PointLight('#a9bcdc', 5, 9, 2);
@@ -64,13 +78,14 @@ export class View {
     await this.renderer.init();
     // An overcast city sky lit orange from below: it is the backdrop and what wet and glossy
     // surfaces reflect.
-    const sky = skyTexture();
-    this.scene.background = sky;
-    this.scene.backgroundIntensity = 0.9;
-    this.scene.environment = sky;
+    this.nightSky = skyTexture();
+    this.daySky = daySkyTexture();
+    // Night and day skies blend smoothly through dawn and dusk.
+    this.scene.backgroundNode = mix(texture(this.nightSky, equirectUV()), texture(this.daySky, equirectUV()), this.dayU).mul(0.9);
+    this.scene.environment = this.nightSky;
     this.scene.environmentIntensity = 0.7;
     this.scene.fog = new THREE.FogExp2('#131926', 0.012);
-    this.scene.add(new THREE.HemisphereLight('#5d74a6', '#2a1f16', 1.15));
+    this.scene.add(this.hemi);
     this.moon.position.set(-30, 50, 20);
     this.moon.castShadow = true;
     this.moon.shadow.mapSize.set(2048, 2048);
@@ -305,7 +320,8 @@ export class View {
 
     this.updateCamera(alpha, dt);
     this.city.stream(this.camera.position.x, this.camera.position.z);
-    this.city.update(this.camera.position, this.time, g.flags, dt);
+    this.applyTimeOfDay(g, dt);
+    this.city.update(this.camera.position, this.time, g.flags, dt, g.clock.daylight);
     this.effects.update(dt);
     this.rain.update(dt, this.camera);
     this.reflections.update(this.camera);
@@ -342,8 +358,39 @@ export class View {
     this.chars.get(PLAYER_ID)!.root.visible = arm > 0.6;
 
     this.fill.position.set(pos.x, pos.y + 2.6, pos.z);
-    this.moon.position.set(pos.x - 22, 45, pos.z + 16);
+    // The key light follows the player; by day it is a weak winter sun swinging east to west.
+    const day = this.game?.clock.daylight ?? 0;
+    const sunAngle = (((this.game?.clock.minute ?? 0) - 720) / 720) * Math.PI;
+    const sx = -22 + day * (Math.sin(sunAngle) * 60 + 22);
+    this.moon.position.set(pos.x + sx, 45 - day * 10, pos.z + 16 + day * 14);
     this.moon.target.position.set(pos.x, 0, pos.z);
+  }
+
+  /** Sky, ambient light, sun or moon, fog, exposure and rain from the clock and weather. */
+  private applyTimeOfDay(g: Game, dt: number): void {
+    const day = g.clock.daylight;
+    const w = g.clock.weather;
+    this.dayU.value = day;
+    // The reflected environment switches halfway through dawn or dusk, when either fits.
+    if (day > 0.55 !== this.skyIsDay) {
+      this.skyIsDay = day > 0.55;
+      this.scene.environment = this.skyIsDay ? this.daySky : this.nightSky;
+    }
+    const k = Math.min(1, dt * 2);
+    const lerp = (a: number, b: number) => a + (b - a) * day;
+    this.scene.environmentIntensity = lerp(0.7, 0.55);
+    this.hemi.color.lerpColors(NIGHT_HEMI_SKY, DAY_HEMI_SKY, day);
+    this.hemi.groundColor.lerpColors(NIGHT_HEMI_GROUND, DAY_HEMI_GROUND, day);
+    this.hemi.intensity = lerp(1.15, 2.2) * (1 - w.rain * 0.15 * day);
+    this.moon.color.lerpColors(MOON, SUN, day);
+    this.moon.intensity = lerp(1.1, 2.6) * (1 - w.fog * 0.5 * day) * (1 - w.rain * 0.35 * day);
+    const fog = this.scene.fog as THREE.FogExp2;
+    fog.color.lerpColors(NIGHT_FOG, DAY_FOG, day);
+    const density = lerp(0.012, 0.007) + w.fog * 0.016;
+    fog.density += (density - fog.density) * k;
+    const exposure = lerp(1.7, 0.95);
+    this.renderer.toneMappingExposure += (exposure - this.renderer.toneMappingExposure) * k;
+    this.rain.setWeather(w.rain);
   }
 
   /** Screen position (CSS pixels) of a world point, for HUD markers. */

@@ -265,6 +265,9 @@ function Hud() {
           )}
         </div>
       )}
+      <div class="clock">
+        <b>{h.clock}</b> {h.weather}
+      </div>
       <div class="objective">
         <div class="kicker">OBJECTIVE</div>
         <div>{h.objective}</div>

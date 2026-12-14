@@ -68,6 +68,8 @@ html, body { margin: 0; height: 100%; background: #07080b; overflow: hidden; }
 .weapon { position: absolute; right: 30px; bottom: 26px; text-align: right; }
 .wname { font-size: 11px; letter-spacing: 0.2em; color: var(--muted); }
 .ammo { font-size: 18px; } .ammo b { font-size: 30px; color: var(--ink); }
+.clock { position: absolute; right: 28px; top: 24px; font-family: var(--cond); font-size: 15px; letter-spacing: 0.08em; text-transform: uppercase; opacity: 0.85; }
+.clock b { font-size: 20px; margin-right: 6px; }
 .objective { position: absolute; left: 28px; top: 24px; max-width: 360px; font-family: var(--cond); font-size: 17px; }
 .crosshair { position: absolute; left: 50%; top: 50%; width: 0; height: 0; }
 .crosshair i { position: absolute; left: 0; top: 0; width: 2px; height: 8px; background: rgba(255, 255, 255, 0.85); box-shadow: 0 0 2px #000; }

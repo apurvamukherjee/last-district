@@ -1,3 +1,4 @@
+import type { ClockSnapshot } from './clock';
 import type { Vec3 } from '../core/math';
 
 /** What the player wants to do this step, read from keyboard, mouse or gamepad. */
@@ -140,6 +141,8 @@ export interface Snapshot {
   pendingOnStart: boolean;
   flags: string[];
   time: number;
+  /** Time of day and weather; missing in saves from the one-block prototype. */
+  clock?: ClockSnapshot;
   taken: string[];
   stats: Stats;
   player: {
